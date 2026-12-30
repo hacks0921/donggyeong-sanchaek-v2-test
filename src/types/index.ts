@@ -8,6 +8,9 @@ export type ReviewSentiment = 'praise' | 'improve';
 
 export type ReviewSource = 'site' | 'telegram' | 'blog' | 'map' | 'threads' | 'other';
 
+/** 아쉬운 후기 처리 상태: 미확인 → 매장 공유 → 해결 완료 */
+export type ReviewActionStatus = 'open' | 'shared' | 'resolved';
+
 export interface AnalyticsEvent {
   id: string;
   branch: BranchId;
@@ -39,6 +42,14 @@ export interface Review {
   postedAt?: string;
   sourceUrl?: string;
   demo?: boolean;
+  /** 아쉬운 후기 처리 상태 (없으면 'open'으로 본다) */
+  actionStatus?: ReviewActionStatus;
+  /** 대응 메모 (예: 주방 튀김 온도 재점검 완료) */
+  actionNote?: string;
+  /** 마지막 처리 변경 시각 (ISO-8601 문자열) */
+  actionUpdatedAt?: string;
+  /** 마지막 처리 변경자 이메일 */
+  actionUpdatedBy?: string;
 }
 
 export interface ReviewComment {

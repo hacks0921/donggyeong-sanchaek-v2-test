@@ -161,6 +161,13 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // ── 가게 공지·이벤트·지점 사진 설정 (site_config/main) ────────────
+    // 손님 화면 실시간 노출: 누구나 읽기(200) / 쓰기는 관리자만(비로그인·일반 유저 403)
+    match /site_config/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // 그 외 모든 경로: 거부
     match /{document=**} {
       allow read, write: if false;

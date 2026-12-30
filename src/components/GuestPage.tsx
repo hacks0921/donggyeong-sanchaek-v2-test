@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Instagram,
   MapPin,
+  Megaphone,
   Navigation,
   Phone,
   ShieldCheck,
@@ -19,9 +20,11 @@ import {
 import {
   getComments,
   getReviews,
+  getSiteConfig,
   logAnalyticsEvent,
   subscribeStore,
 } from '../lib/store';
+import type { SiteConfig } from '../lib/siteConfig';
 import type { BranchId, Review, ReviewComment } from '../types';
 import { FoodImage } from './FoodImage';
 import { ReviewSection } from './ReviewSection';
@@ -34,10 +37,20 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
   const [activeBranch, setActiveBranch] = useState<BranchId>('seongsin');
   const [reviews, setReviews] = useState<Review[]>(() => getReviews());
   const [comments, setComments] = useState<ReviewComment[]>(() => getComments());
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>(() => getSiteConfig());
   const [actionToast, setActionToast] = useState<string>('');
   const hasLoggedInitialView = useRef(false);
 
   const branch = BRANCHES[activeBranch];
+
+  // 가게 공지·이벤트·지점 대표 사진 설정 (site_config/main 실시간 반영)
+  const notice = siteConfig.notice;
+  const noticeVisible =
+    notice.enabled &&
+    !!notice.text.trim() &&
+    (notice.branch === 'all' || notice.branch === activeBranch);
+  const heroSrc = siteConfig.branchPhotos[activeBranch] || HERO_IMAGE;
+  const eventText = siteConfig.eventText.trim();
 
   useEffect(() => {
     if (!hasLoggedInitialView.current) {
@@ -47,6 +60,7 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
     return subscribeStore(() => {
       setReviews(getReviews());
       setComments(getComments());
+      setSiteConfig(getSiteConfig());
     });
   }, []);
 
@@ -143,6 +157,23 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
         </div>
       </header>
 
+      {/* 가게 공지·휴무 배너 (사장님이 켰을 때만 손님 화면 상단에 노출) */}
+      {noticeVisible && (
+        <div role="status" aria-label="가게 공지" className="bg-[#2F241D] text-[#FAF6F0]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 min-h-[44px] flex items-center justify-center gap-2">
+            <Megaphone className="w-4 h-4 text-[#E9B08F] shrink-0" aria-hidden="true" />
+            <p className="text-xs sm:text-sm font-medium leading-snug break-keep text-center">
+              {notice.branch !== 'all' && (
+                <span className="mr-1.5 inline-block px-1.5 py-0.5 rounded bg-[#C45C3E] text-white text-[11px] font-semibold align-middle">
+                  {BRANCHES[notice.branch].shortName}점
+                </span>
+              )}
+              <span className="align-middle">{notice.text.trim()}</span>
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Hero Section */}
       <section id="top" className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-8 md:pt-10 md:pb-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch">
@@ -181,7 +212,8 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
           <div className="lg:col-span-7">
             <div className="relative overflow-hidden rounded-3xl aspect-[16/10] lg:aspect-auto lg:h-full min-h-[220px] bg-[#EFE6D8]">
               <FoodImage
-                src={HERO_IMAGE}
+                key={heroSrc}
+                src={heroSrc}
                 alt="동경산책 원목 테이블 위 일본 가정식 한 상"
                 className="w-full h-full object-cover"
               />
@@ -466,6 +498,7 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
         activeBranch={activeBranch}
         reviews={reviews}
         comments={comments}
+        eventText={eventText}
       />
 
       {/* Clean Quiet Footer */}

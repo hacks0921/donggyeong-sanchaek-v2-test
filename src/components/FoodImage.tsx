@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Utensils } from 'lucide-react';
 
 interface FoodImageProps {
@@ -9,6 +9,11 @@ interface FoodImageProps {
 
 export function FoodImage({ src, alt, className = '' }: FoodImageProps) {
   const [failed, setFailed] = useState(false);
+
+  // 사진 주소가 바뀌면(지점 변경·임시 대표 사진 적용) 실패 상태를 초기화한다.
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (failed) {
     return (

@@ -28,12 +28,19 @@ import {
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase';
 import { getKstDayString, getRecentKstDays } from './date';
+import {
+  DEFAULT_SITE_CONFIG,
+  normalizeSiteConfig,
+  type SiteConfig,
+  type SiteNotice,
+} from './siteConfig';
 import type {
   AnalyticsEvent,
   AnalyticsEventType,
   BranchId,
   ManualReviewInput,
   Review,
+  ReviewActionStatus,
   ReviewComment,
   ReviewSource,
   ReviewTag,
@@ -54,6 +61,7 @@ const SESSION_KEY = 'dongkyung_session_id_v2';
 let eventsCache: AnalyticsEvent[] = [];
 let reviewsCache: Review[] = [];
 let commentsCache: ReviewComment[] = [];
+let siteConfigCache: SiteConfig = DEFAULT_SITE_CONFIG;
 
 const storeListeners = new Set<() => void>();
 let storeStarted = false;
@@ -136,6 +144,11 @@ function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
     data.source === 'other'
       ? data.source
       : 'site';
+  const rawActionStatus = data.actionStatus;
+  const actionStatus: ReviewActionStatus | undefined =
+    rawActionStatus === 'open' || rawActionStatus === 'shared' || rawActionStatus === 'resolved'
+      ? rawActionStatus
+      : undefined;
   return {
     id,
     branch: (data.branch as BranchId) || 'seongsin',
@@ -155,6 +168,16 @@ function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
     postedAt: typeof data.postedAt === 'string' ? data.postedAt : undefined,
     sourceUrl: typeof data.sourceUrl === 'string' ? data.sourceUrl : undefined,
     demo: data.demo === true ? true : undefined,
+    actionStatus,
+    actionNote: typeof data.actionNote === 'string' && data.actionNote ? data.actionNote : undefined,
+    actionUpdatedAt:
+      typeof data.actionUpdatedAt === 'string' && data.actionUpdatedAt
+        ? data.actionUpdatedAt
+        : undefined,
+    actionUpdatedBy:
+      typeof data.actionUpdatedBy === 'string' && data.actionUpdatedBy
+        ? data.actionUpdatedBy
+        : undefined,
   };
 }
 
@@ -233,6 +256,19 @@ function startStore(): void {
     (err) => {
       lastStoreError = err.message;
       console.warn('comments listener error:', err.message);
+    }
+  );
+
+  // 가게 공지·이벤트·지점 사진 설정: public read (site_config/main)
+  onSnapshot(
+    doc(db, 'site_config', 'main'),
+    (snap) => {
+      siteConfigCache = normalizeSiteConfig(snap.exists() ? snap.data() : null);
+      notifyStore();
+    },
+    (err) => {
+      lastStoreError = err.message;
+      console.warn('site_config listener error:', err.message);
     }
   );
 }
@@ -543,6 +579,11 @@ export function getComments(reviewId?: string): ReviewComment[] {
   return [...filtered].sort((a, b) => a.createdAt - b.createdAt);
 }
 
+/** 가게 공지·이벤트·지점 사진 설정 (site_config/main 실시간 캐시) */
+export function getSiteConfig(): SiteConfig {
+  return siteConfigCache;
+}
+
 // ─────────────────────────────────────────────────────────────
 // Writes
 // ─────────────────────────────────────────────────────────────
@@ -593,6 +634,55 @@ export async function toggleReviewConfirmed(reviewId: string): Promise<void> {
   await updateDoc(doc(db, 'reviews', reviewId), {
     confirmed: next,
     confirmedAt: next ? serverTimestamp() : null,
+  });
+}
+
+/** 아쉬운 후기 처리 상태 변경 (미확인 → 매장 공유 → 해결 완료) — 관리자만(규칙 isAdmin) */
+export async function setReviewActionStatus(
+  reviewId: string,
+  status: ReviewActionStatus,
+  updatedBy: string
+): Promise<void> {
+  await updateDoc(doc(db, 'reviews', reviewId), {
+    actionStatus: status,
+    actionUpdatedAt: new Date().toISOString(),
+    actionUpdatedBy: (updatedBy || '').slice(0, 120),
+  });
+}
+
+/** 아쉬운 후기 대응 메모 저장 — 관리자만(규칙 isAdmin) */
+export async function setReviewActionNote(
+  reviewId: string,
+  note: string,
+  updatedBy: string
+): Promise<void> {
+  await updateDoc(doc(db, 'reviews', reviewId), {
+    actionNote: note.trim().slice(0, 200),
+    actionUpdatedAt: new Date().toISOString(),
+    actionUpdatedBy: (updatedBy || '').slice(0, 120),
+  });
+}
+
+/** 가게 공지·이벤트·지점 사진 설정 저장 — site_config/main 문서 통째로 교체 (관리자만) */
+export async function saveSiteConfig(
+  config: { notice: SiteNotice; eventText: string; branchPhotos: Partial<Record<BranchId, string>> },
+  updatedBy: string
+): Promise<void> {
+  const branchPhotos: Record<string, string> = {};
+  for (const b of BRANCH_IDS) {
+    const value = config.branchPhotos[b];
+    if (typeof value === 'string' && value.trim()) branchPhotos[b] = value.trim();
+  }
+  await setDoc(doc(db, 'site_config', 'main'), {
+    notice: {
+      enabled: config.notice.enabled === true,
+      text: config.notice.text.trim().slice(0, 120),
+      branch: config.notice.branch,
+    },
+    eventText: config.eventText.trim().slice(0, 200),
+    branchPhotos,
+    updatedAt: new Date().toISOString(),
+    updatedBy: (updatedBy || '').slice(0, 120),
   });
 }
 

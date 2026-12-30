@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ExternalLink, MessageCircle, Send, Star } from 'lucide-react';
+import { ExternalLink, Gift, MessageCircle, Send, Star } from 'lucide-react';
 import { BRANCH_ORDER, BRANCHES, REVIEW_TAGS } from '../data/branches';
 import { formatRelativeKorean } from '../lib/date';
 import { addComment, addSiteReview } from '../lib/store';
@@ -9,9 +9,11 @@ interface ReviewSectionProps {
   activeBranch: BranchId;
   reviews: Review[];
   comments: ReviewComment[];
+  /** 사장님이 설정한 리뷰 이벤트 문구 (site_config/main.eventText) */
+  eventText?: string;
 }
 
-export function ReviewSection({ activeBranch, reviews, comments }: ReviewSectionProps) {
+export function ReviewSection({ activeBranch, reviews, comments, eventText = '' }: ReviewSectionProps) {
   const [branchFilter, setBranchFilter] = useState<BranchId | 'all'>('all');
   const [composerOpen, setComposerOpen] = useState(false);
 
@@ -211,6 +213,16 @@ export function ReviewSection({ activeBranch, reviews, comments }: ReviewSection
             </button>
           </div>
         </div>
+
+        {eventText.trim() && (
+          <div className="mb-6 rounded-2xl bg-[#FDF2EC] border border-[#F0D3C2] px-4 py-3.5 flex items-start gap-2.5">
+            <Gift className="w-4 h-4 text-[#C45C3E] mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="text-xs sm:text-sm leading-relaxed text-[#5C4033] break-keep">
+              <span className="font-semibold text-[#A5482D] mr-1.5">리뷰 이벤트</span>
+              {eventText.trim()}
+            </p>
+          </div>
+        )}
 
         {submitNotice && (
           <div className="mb-6 px-4 py-3 rounded-xl bg-[#EEF3EE] text-[#2E5238] text-sm font-medium">

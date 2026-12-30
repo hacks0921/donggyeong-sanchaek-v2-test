@@ -4,14 +4,17 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Download,
   ExternalLink,
   LogOut,
   MessageCircle,
   Plus,
   Send,
   ShieldAlert,
+  Sparkles,
   Star,
   Trash2,
+  UtensilsCrossed,
 } from 'lucide-react';
 import {
   Bar,
@@ -32,7 +35,9 @@ import {
   getKstDayString,
   getRecentKstDays,
 } from '../lib/date';
-import { computeKeywordTrends } from '../lib/keywords';
+import { computeKeywordTrends, extractImproveTags } from '../lib/keywords';
+import { computeMenuScorecard } from '../lib/menuStats';
+import type { SiteConfig } from '../lib/siteConfig';
 import {
   acceptAdminInvite,
   addComment,
@@ -43,6 +48,7 @@ import {
   getComments,
   getInviteTokenFromUrl,
   getReviews,
+  getSiteConfig,
   resolveAdminAccess,
   setReviewAdminReply,
   signInWithGoogle,
@@ -61,7 +67,10 @@ import type {
   ReviewComment,
   ReviewSentiment,
 } from '../types';
+import { ImproveActionPanel } from './ImproveActionPanel';
+import { InstaCardModal } from './InstaCardModal';
 import { InviteManager } from './InviteManager';
+import { NoticeConfigCard } from './NoticeConfigCard';
 import { TelegramImportModal } from './TelegramImportModal';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
@@ -90,16 +99,24 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
   const [events, setEvents] = useState<AnalyticsEvent[]>(() => getAnalyticsEvents());
   const [reviews, setReviews] = useState<Review[]>(() => getReviews());
   const [comments, setComments] = useState<ReviewComment[]>(() => getComments());
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>(() => getSiteConfig());
 
   // Chart controls
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const [chartBranch, setChartBranch] = useState<BranchId | 'all'>('all');
   const [trendOpen, setTrendOpen] = useState(false);
 
+  // Menu scorecard branch filter
+  const [menuBranch, setMenuBranch] = useState<BranchId | 'all'>('all');
+
   // Review inbox controls
   const [branchFilter, setBranchFilter] = useState<BranchId | 'all'>('all');
   const [sentimentFilter, setSentimentFilter] = useState<ReviewSentiment | 'all'>('all');
   const [onlyUnconfirmed, setOnlyUnconfirmed] = useState(false);
+  const [onlyUnhandled, setOnlyUnhandled] = useState(false);
+
+  // Insta card modal
+  const [cardReview, setCardReview] = useState<Review | null>(null);
 
   // Reply / Delete / Comments / Import state
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
@@ -199,6 +216,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       setEvents(getAnalyticsEvents());
       setReviews(getReviews());
       setComments(getComments());
+      setSiteConfig(getSiteConfig());
     });
   }, []);
 
@@ -429,6 +447,106 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     };
   }, [reviews]);
 
+  // ① 오늘의 3줄 브리핑 — 실제 Firestore 후기 기준 자동 계산 (거짓 수치 없음)
+  const briefing = useMemo(() => {
+    const real = reviews.filter((r) => !r.demo);
+    const dayOf = (r: Review): string => {
+      if (r.postedAt && /^\d{4}-\d{2}-\d{2}/.test(r.postedAt)) return r.postedAt.slice(0, 10);
+      return getKstDayString(r.createdAt || Date.now());
+    };
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const weekDays = new Set(getRecentKstDays(7));
+    let last24 = 0;
+    let last7 = 0;
+    let rated = 0;
+    let latestDay = '';
+    const byBranch: Record<BranchId, number> = { seongsin: 0, snu: 0, seokchon: 0 };
+    const byBranchWeek: Record<BranchId, number> = { seongsin: 0, snu: 0, seokchon: 0 };
+    for (const r of real) {
+      const day = dayOf(r);
+      byBranch[r.branch] += 1;
+      if (typeof r.rating === 'number') rated += 1;
+      if (day > latestDay) latestDay = day;
+      const age = now - r.createdAt;
+      if (age >= 0 && age <= DAY_MS) last24 += 1;
+      if (weekDays.has(day)) {
+        last7 += 1;
+        byBranchWeek[r.branch] += 1;
+      }
+    }
+    const latestShort = latestDay ? formatShortDay(latestDay) : '—';
+    const line1Main =
+      last7 > 0
+        ? `최근 7일 새 후기 ${last7}건 — 성신 ${byBranchWeek.seongsin} · 서울대 ${byBranchWeek.snu} · 석촌 ${byBranchWeek.seokchon}`
+        : `최근 7일 새 후기 0건 — 가장 최근 후기 ${latestShort} 기준`;
+    const line1Sub =
+      last24 > 0
+        ? `최근 24시간 ${last24}건 · 전체 ${real.length}건 (별점 후기 ${rated}건)`
+        : `최근 24시간 0건 (가장 최근 후기 ${latestShort} 기준) · 전체 ${real.length}건 (별점 후기 ${rated}건)`;
+
+    const statusOf = (r: Review) => r.actionStatus ?? 'open';
+    const improve = real.filter((r) => r.sentiment === 'improve');
+    const openImprove = improve.filter((r) => statusOf(r) === 'open');
+    const sharedImprove = improve.filter((r) => statusOf(r) === 'shared');
+    const resolvedImprove = improve.filter((r) => statusOf(r) === 'resolved');
+    const groups = BRANCH_ORDER.map((b) => {
+      const items = openImprove.filter((r) => r.branch === b);
+      const tags = Array.from(new Set(items.flatMap((r) => extractImproveTags(r.content))));
+      return {
+        branch: b,
+        name: BRANCHES[b].name,
+        shortName: BRANCHES[b].shortName,
+        count: items.length,
+        tags,
+      };
+    })
+      .filter((g) => g.count > 0)
+      .sort((a, b) => b.count - a.count);
+    const topGroup = groups[0] || null;
+    const line2 =
+      openImprove.length > 0
+        ? `미확인 아쉬움 후기 ${openImprove.length}건 — ${groups
+            .map(
+              (g) =>
+                `${g.shortName} ${g.count}건${g.tags.length ? `(${g.tags.slice(0, 3).join('·')})` : ''}`
+            )
+            .join(' · ')}${
+            sharedImprove.length > 0 ? ` · 매장 공유 후 미해결 ${sharedImprove.length}건` : ''
+          }`
+        : `미확인 아쉬움 후기 0건${
+            resolvedImprove.length > 0 ? ` — 해결 완료 ${resolvedImprove.length}건` : ''
+          }`;
+    const recommendation =
+      openImprove.length > 0 && topGroup
+        ? `${topGroup.name} ${topGroup.tags.slice(0, 2).join('·') || '아쉬움'} 피드백 매장 공유 권장`
+        : sharedImprove.length > 0
+          ? `매장 공유된 아쉬움 ${sharedImprove.length}건 — 해결 완료 처리 확인 필요`
+          : improve.length > 0
+            ? '미처리 아쉬움 0건! 칭찬 후기 인스타 카드로 홍보해 보세요'
+            : '아직 아쉬움 후기가 없습니다. 칭찬 후기 인스타 카드로 홍보해 보세요';
+    return {
+      total: real.length,
+      last24,
+      last7,
+      latestShort,
+      line1Main,
+      line1Sub,
+      line2,
+      recommendation,
+      openImproveCount: openImprove.length,
+      sharedImproveCount: sharedImprove.length,
+      resolvedImproveCount: resolvedImprove.length,
+      byBranch,
+    };
+  }, [reviews, todayKst]);
+
+  // ② 지점별 메뉴 성적표 — 실제 후기 본문 메뉴 키워드 자동 매칭
+  const menuScore = useMemo(
+    () => computeMenuScorecard(reviews, menuBranch),
+    [reviews, menuBranch]
+  );
+
   // Keyword trends
   const { praiseTop8, improveTop8 } = useMemo(
     () => computeKeywordTrends(reviews),
@@ -441,9 +559,12 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       if (branchFilter !== 'all' && r.branch !== branchFilter) return false;
       if (sentimentFilter !== 'all' && r.sentiment !== sentimentFilter) return false;
       if (onlyUnconfirmed && r.confirmed) return false;
+      if (onlyUnhandled && !(r.sentiment === 'improve' && (r.actionStatus ?? 'open') === 'open')) {
+        return false;
+      }
       return true;
     });
-  }, [reviews, branchFilter, sentimentFilter, onlyUnconfirmed]);
+  }, [reviews, branchFilter, sentimentFilter, onlyUnconfirmed, onlyUnhandled]);
 
   const commentsByReview = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
@@ -460,6 +581,25 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     window.setTimeout(() => {
       setBannerMessage((prev) => (prev === msg ? '' : prev));
     }, 3500);
+  };
+
+  // ① 브리핑 2줄 클릭 → 미확인 아쉬움 후기만 필터링하고 통합 리뷰 관리함으로 이동
+  const showUnhandledImprove = () => {
+    setBranchFilter('all');
+    setSentimentFilter('all');
+    setOnlyUnconfirmed(false);
+    setOnlyUnhandled(true);
+    window.setTimeout(() => {
+      document
+        .getElementById('review-inbox')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
+  const toggleUnhandledChip = () => {
+    const next = !onlyUnhandled;
+    setOnlyUnhandled(next);
+    if (next) setSentimentFilter('all');
   };
 
   // Auth Gate Screen (not signed in OR not an admin account)
@@ -670,6 +810,86 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
           </div>
         )}
 
+        {/* 0. 오늘의 3줄 브리핑 (실제 후기 자동 계산) */}
+        <section
+          aria-label="오늘의 3줄 브리핑"
+          data-testid="briefing-card"
+          className="rounded-3xl bg-gradient-to-br from-[#2F241D] via-[#3A2B22] to-[#4A3527] text-[#FAF6F0] p-5 sm:p-7 shadow-sm"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-1.5 mb-4">
+            <div>
+              <p className="text-[11px] font-semibold tracking-wide text-[#E0B48F]">사장님 아침 브리핑</p>
+              <h2 className="font-serif-display text-xl sm:text-2xl font-semibold text-[#FAF6F0]">
+                오늘의 3줄 브리핑
+              </h2>
+            </div>
+            <p className="text-[11px] text-[#C9B8A6] tabular-nums">
+              기준일 {todayKst} (KST) · 실제 후기 {briefing.total}건 자동 계산
+            </p>
+          </div>
+          <ol className="space-y-3">
+            <li className="flex items-start gap-3">
+              <span className="shrink-0 mt-0.5 inline-flex h-6 min-w-6 px-1 items-center justify-center rounded-full bg-[#FAF6F0]/12 text-[11px] font-semibold text-[#E0B48F] tabular-nums">
+                01
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm sm:text-[15px] font-semibold leading-snug break-keep">
+                  {briefing.line1Main}
+                </p>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-[#C9B8A6] leading-relaxed break-keep tabular-nums">
+                  {briefing.line1Sub}
+                </p>
+              </div>
+            </li>
+            <li className="flex items-start gap-3">
+              <span className="shrink-0 mt-0.5 inline-flex h-6 min-w-6 px-1 items-center justify-center rounded-full bg-[#FAF6F0]/12 text-[11px] font-semibold text-[#E0B48F] tabular-nums">
+                02
+              </span>
+              {briefing.openImproveCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={showUnhandledImprove}
+                  aria-label="미확인 아쉬움 후기 보기"
+                  className="min-w-0 flex-1 text-left group cursor-pointer rounded-xl -m-1 p-1 hover:bg-white/5 transition-colors"
+                >
+                  <p className="text-sm sm:text-[15px] font-semibold leading-snug break-keep text-[#FFD9C4]">
+                    {briefing.line2}
+                  </p>
+                  <p className="mt-0.5 text-[11px] sm:text-xs text-[#E0B48F] font-medium inline-flex items-center gap-1">
+                    <span>해당 후기만 보기</span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-block group-hover:translate-x-0.5 transition-transform"
+                    >
+                      →
+                    </span>
+                  </p>
+                </button>
+              ) : (
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm sm:text-[15px] font-semibold leading-snug break-keep">
+                    {briefing.line2}
+                  </p>
+                </div>
+              )}
+            </li>
+            <li className="flex items-start gap-3">
+              <span className="shrink-0 mt-0.5 inline-flex h-6 min-w-6 px-1 items-center justify-center rounded-full bg-[#FAF6F0]/12 text-[11px] font-semibold text-[#E0B48F] tabular-nums">
+                03
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold tracking-wide text-[#F6C9A8] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>오늘 추천 액션</span>
+                </p>
+                <p className="mt-0.5 text-sm sm:text-[15px] font-semibold leading-snug break-keep">
+                  {briefing.recommendation}
+                </p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
         {/* 1. 8 KPI Cards */}
         <section aria-label="핵심 운영 지표">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
@@ -819,6 +1039,119 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
           )}
         </section>
 
+        {/* 2-B. 지점별 메뉴 성적표 (실제 후기 본문 메뉴 키워드 자동 매칭) */}
+        <section
+          aria-label="지점별 메뉴 성적표"
+          data-testid="menu-scorecard"
+          className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7"
+        >
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-lg font-semibold text-[#2F241D] inline-flex items-center gap-2">
+                <UtensilsCrossed className="w-4 h-4 text-[#C45C3E]" aria-hidden="true" />
+                <span>지점별 메뉴 성적표</span>
+              </h2>
+              <p className="text-xs text-[#756254] mt-0.5 tabular-nums break-keep">
+                실제 후기 {menuScore.totalReviews}건 본문에서 메뉴 키워드 자동 매칭 ·{' '}
+                {menuScore.matchedReviews}건에서 메뉴 언급 확인
+              </p>
+            </div>
+            <div
+              className="inline-flex self-start md:self-auto p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl"
+              role="group"
+              aria-label="메뉴 성적표 지점 필터"
+            >
+              <button
+                type="button"
+                aria-pressed={menuBranch === 'all'}
+                onClick={() => setMenuBranch('all')}
+                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  menuBranch === 'all'
+                    ? 'bg-[#5C4033] text-white'
+                    : 'text-[#6B584A] hover:text-[#2F241D]'
+                }`}
+              >
+                전체
+              </button>
+              {BRANCH_ORDER.map((bId) => (
+                <button
+                  key={bId}
+                  type="button"
+                  aria-pressed={menuBranch === bId}
+                  onClick={() => setMenuBranch(bId)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    menuBranch === bId
+                      ? 'bg-[#5C4033] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  {BRANCHES[bId].shortName}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#756254] mb-3">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#4B6B53]" aria-hidden="true" />
+              칭찬 후기 언급
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#C45C3E]" aria-hidden="true" />
+              아쉬움 후기 언급
+            </span>
+            <span>막대 길이 = 메뉴 언급 수</span>
+          </div>
+
+          {menuScore.rows.length === 0 ? (
+            <p className="text-xs text-[#8C7A6B] py-8 text-center">
+              선택한 지점의 실제 후기에서 메뉴 언급을 찾지 못했습니다.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {menuScore.rows.map((row) => (
+                <li key={row.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-sm text-[#2F241D] truncate">{row.label}</span>
+                    <span className="flex items-center gap-1.5 shrink-0 tabular-nums text-[11px]">
+                      <span className="font-semibold text-[#2F241D]">{row.mentions}회</span>
+                      <span className="px-1.5 py-0.5 rounded-md bg-[#EEF3EE] text-[#2E5238] font-medium whitespace-nowrap">
+                        칭찬 {row.praise}
+                      </span>
+                      {row.improve > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#FDF2F0] text-[#B9382C] font-medium whitespace-nowrap">
+                          아쉬움 {row.improve}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-[#F3ECE1] overflow-hidden" aria-hidden="true">
+                    <div
+                      className="h-full flex rounded-full overflow-hidden"
+                      style={{ width: `${Math.max(8, row.ratio)}%` }}
+                    >
+                      <div
+                        className="h-full bg-[#4B6B53]"
+                        style={{ flexGrow: row.praise, flexBasis: 0 }}
+                      />
+                      {row.improve > 0 && (
+                        <div
+                          className="h-full bg-[#C45C3E]"
+                          style={{ flexGrow: row.improve, flexBasis: 0 }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <p className="mt-4 pt-3 border-t border-[#F0E7DA] text-[11px] text-[#8C7A6B] leading-relaxed break-keep">
+            실제 후기 본문에 등장한 메뉴만 표시합니다. 후기 본문에 없는 메뉴는 가짜 숫자 없이 제외했습니다.
+          </p>
+        </section>
+
         {/* 3. Review Keyword Trends (Praise TOP 8 & Improve TOP 8) */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="rounded-3xl bg-white border border-[#E5D9C8] p-6">
@@ -915,7 +1248,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
         </section>
 
         {/* 4. Unified Review Management Inbox */}
-        <section className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7">
+        <section id="review-inbox" className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7 scroll-mt-20">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#EFE7DB]">
             <div>
               <h2 className="text-lg font-semibold text-[#2F241D]">
@@ -1005,6 +1338,27 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               >
                 미확인만 보기
               </button>
+
+              {/* 미처리(미확인 아쉬움) 필터 — 사장님이 미확인 아쉬운 후기만 1초 만에 추려 본다 */}
+              <button
+                type="button"
+                onClick={toggleUnhandledChip}
+                aria-pressed={onlyUnhandled}
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                  onlyUnhandled
+                    ? 'bg-[#2F241D] border-[#2F241D] text-white'
+                    : 'bg-[#FFF9F5] border-[#F1D8CB] text-[#A5482D] hover:border-[#DDBAA8]'
+                }`}
+              >
+                <span>미처리</span>
+                <span
+                  className={`font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-md ${
+                    onlyUnhandled ? 'bg-white/15 text-[#FFD9C4]' : 'bg-[#C45C3E]/12 text-[#A5482D]'
+                  }`}
+                >
+                  {briefing.openImproveCount}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1045,6 +1399,23 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                           >
                             {review.sentiment === 'praise' ? '칭찬' : '아쉬움'}
                           </span>
+                          {review.sentiment === 'improve' && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-semibold ${
+                                (review.actionStatus ?? 'open') === 'resolved'
+                                  ? 'bg-[#EEF3EE] text-[#2E5238]'
+                                  : (review.actionStatus ?? 'open') === 'shared'
+                                    ? 'bg-[#FBF1DE] text-[#8A5A12]'
+                                    : 'bg-[#FDF2F0] text-[#B9382C]'
+                              }`}
+                            >
+                              {(review.actionStatus ?? 'open') === 'resolved'
+                                ? '해결 완료'
+                                : (review.actionStatus ?? 'open') === 'shared'
+                                  ? '매장 공유'
+                                  : '미확인'}
+                            </span>
+                          )}
                           {review.demo && (
                             <>
                               <span className="px-1.5 py-0.5 rounded bg-[#EFE7DB] text-[#756254] font-medium">
@@ -1103,6 +1474,15 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                           <p className="mt-2 text-xs text-[#8C7A6B]">
                             태그: {review.tags.join(' · ')}
                           </p>
+                        )}
+
+                        {/* ④ 아쉬운 후기 처리 상태(미확인 → 매장 공유 → 해결 완료) + 대응 메모 */}
+                        {review.sentiment === 'improve' && (
+                          <ImproveActionPanel
+                            review={review}
+                            updatedBy={signedInEmail || ''}
+                            onNotice={flashBanner}
+                          />
                         )}
 
                         {/* Existing Admin Reply */}
@@ -1260,7 +1640,16 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                           )}
                         </button>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setCardReview(review)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFF4EC] hover:bg-[#FBE7DA] border border-[#EFD3C2] text-[#A5482D] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>카드 저장</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => {
@@ -1328,6 +1717,14 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
             </div>
           )}
         </section>
+
+        {/* 4-B. 가게 공지 · 이벤트 · 지점 임시 대표 사진 설정 (site_config/main) */}
+        <NoticeConfigCard
+          config={siteConfig}
+          updatedBy={signedInEmail || ''}
+          onNotice={flashBanner}
+        />
+
         {/* 5. 웹사이트 유입 · 예약 · 길찾기 추이 (기본 접힘 아코디언) */}
         <section
           className="rounded-3xl bg-white border border-[#E5D9C8]"
@@ -1571,6 +1968,14 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
         onClose={() => setImportModalOpen(false)}
         onImported={(message) => flashBanner(message)}
       />
+
+      {cardReview && (
+        <InstaCardModal
+          review={cardReview}
+          onClose={() => setCardReview(null)}
+          onNotice={flashBanner}
+        />
+      )}
     </div>
   );
 }

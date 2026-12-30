@@ -77,6 +77,33 @@ function extractTopKeywords(
   }));
 }
 
+// 오늘의 브리핑(② 줄·③ 줄)에 쓰는 짧은 아쉬움 키워드!
+// (기존 '개선 키워드 TOP 8'의 긴 라벨과 별도로, 사장님이 한눈에 읽는 용도)
+const BRIEFING_IMPROVE_TAGS: Array<{ label: string; patterns: string[] }> = [
+  { label: '튀김', patterns: ['튀김'] },
+  { label: '짠맛', patterns: ['짠', '짜다', '짜요', '짜게', '짜서', '싱거'] },
+  { label: '느끼함', patterns: ['느끼'] },
+  { label: '접시 배치', patterns: ['배치'] },
+  { label: '화장실 냄새', patterns: ['화장실', '하수구', '냄새'] },
+  { label: '대기', patterns: ['대기', '웨이팅', '기다'] },
+  { label: '서빙 속도', patterns: ['늦', '느리', '서빙'] },
+  { label: '양', patterns: ['양이 적', '양은'] },
+  { label: '가격', patterns: ['비싸', '가격'] },
+  { label: '식감', patterns: ['딱딱', '눅눅', '식었', '미지근'] },
+  { label: '응대', patterns: ['불친절', '안내'] },
+  { label: '소음', patterns: ['시끄', '소음'] },
+];
+
+/** 아쉬움 후기 본문에서 짧은 키워드 라벨을 추출한다 (예: ['튀김', '느끼함', '접시 배치']). */
+export function extractImproveTags(content: string): string[] {
+  const text = content.toLowerCase();
+  const labels: string[] = [];
+  for (const entry of BRIEFING_IMPROVE_TAGS) {
+    if (entry.patterns.some((p) => text.includes(p))) labels.push(entry.label);
+  }
+  return labels;
+}
+
 export function computeKeywordTrends(reviews: Review[]): {
   praiseTop8: KeywordCount[];
   improveTop8: KeywordCount[];
