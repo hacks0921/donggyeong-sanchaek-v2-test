@@ -365,11 +365,11 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-4">
             <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               <img
-                src={`${import.meta.env.BASE_URL}logo.png`}
+                src={`${import.meta.env.BASE_URL}logo-badge.png`}
                 alt=""
-                width={28}
-                height={28}
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white object-cover shrink-0 border border-[#E5D9C8] shadow-sm"
+                width={44}
+                height={44}
+                className="w-11 h-11 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
               />
               <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
                 동경산책 관리자
@@ -480,13 +480,13 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       {/* Dashboard Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5D9C8]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <img
-              src={`${import.meta.env.BASE_URL}logo.png`}
+              src={`${import.meta.env.BASE_URL}logo-badge.png`}
               alt=""
-              width={28}
-              height={28}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white object-cover shrink-0 border border-[#E5D9C8] shadow-sm"
+              width={44}
+              height={44}
+              className="w-11 h-11 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
             />
             <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
               동경산책

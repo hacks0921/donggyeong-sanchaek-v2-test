@@ -84,11 +84,11 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
             className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 text-[#2F241D]"
           >
             <img
-              src={`${import.meta.env.BASE_URL}logo.png`}
+              src={`${import.meta.env.BASE_URL}logo-badge.png`}
               alt=""
-              width={32}
-              height={32}
-              className="w-8 h-8 rounded-full bg-white object-cover shrink-0 border border-[#E5D9C8] shadow-sm"
+              width={44}
+              height={44}
+              className="w-11 h-11 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
             />
             <span className="font-serif-display text-xl font-bold tracking-tight whitespace-nowrap shrink-0">
               동경산책

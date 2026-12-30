@@ -46,3 +46,9 @@
   font-family: var(--font-serif);
   text-wrap: balance;
 }
+
+/* Brand wordmark must stay on one line even though .font-serif-display balances wrapping. */
+.font-serif-display.whitespace-nowrap {
+  text-wrap: nowrap;
+  white-space: nowrap;
+}
