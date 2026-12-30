@@ -537,6 +537,8 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       openImproveCount: openImprove.length,
       sharedImproveCount: sharedImprove.length,
       resolvedImproveCount: resolvedImprove.length,
+      // 미처리 = 아직 해결 완료가 아닌 아쉬움 후기 (미확인 + 매장 공유)
+      unhandledImproveCount: openImprove.length + sharedImprove.length,
       byBranch,
     };
   }, [reviews, todayKst]);
@@ -559,7 +561,10 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       if (branchFilter !== 'all' && r.branch !== branchFilter) return false;
       if (sentimentFilter !== 'all' && r.sentiment !== sentimentFilter) return false;
       if (onlyUnconfirmed && r.confirmed) return false;
-      if (onlyUnhandled && !(r.sentiment === 'improve' && (r.actionStatus ?? 'open') === 'open')) {
+      if (
+        onlyUnhandled &&
+        !(r.sentiment === 'improve' && (r.actionStatus ?? 'open') !== 'resolved')
+      ) {
         return false;
       }
       return true;
@@ -1356,7 +1361,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                     onlyUnhandled ? 'bg-white/15 text-[#FFD9C4]' : 'bg-[#C45C3E]/12 text-[#A5482D]'
                   }`}
                 >
-                  {briefing.openImproveCount}
+                  {briefing.unhandledImproveCount}
                 </span>
               </button>
             </div>
