@@ -80,8 +80,12 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="#top"
-            aria-label="동경산책 홈"
-            className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 text-[#2F241D]"
+            aria-label="동경산책 홈으로 이동"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 text-[#2F241D] cursor-pointer"
           >
             <img
               src={`${import.meta.env.BASE_URL}logo-badge.png`}

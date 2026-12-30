@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -55,11 +55,19 @@ import type {
 } from '../types';
 import { TelegramImportModal } from './TelegramImportModal';
 
+const BASE_URL = import.meta.env.BASE_URL || '/';
+
 interface AdminPageProps {
   onNavigateGuest: () => void;
 }
 
 export function AdminPage({ onNavigateGuest }: AdminPageProps) {
+  const handleBrandClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigateGuest();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const [authResolved, setAuthResolved] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState('');
@@ -363,7 +371,12 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       <div className="min-h-screen bg-[#FAF6F0] text-[#2F241D] flex flex-col">
         <header className="border-b border-[#E5D9C8] bg-white">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-4">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <a
+              href={BASE_URL}
+              aria-label="동경산책 홈으로 이동"
+              onClick={handleBrandClick}
+              className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 cursor-pointer"
+            >
               <img
                 src={`${import.meta.env.BASE_URL}logo-badge.png`}
                 alt=""
@@ -374,7 +387,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
                 동경산책 관리자
               </span>
-            </div>
+            </a>
             <button
               type="button"
               onClick={onNavigateGuest}
@@ -481,16 +494,23 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5D9C8]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <img
-              src={`${import.meta.env.BASE_URL}logo-badge.png`}
-              alt=""
-              width={44}
-              height={44}
-              className="w-11 h-11 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
-            />
-            <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
-              동경산책
-            </span>
+            <a
+              href={BASE_URL}
+              aria-label="동경산책 홈으로 이동"
+              onClick={handleBrandClick}
+              className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0 cursor-pointer"
+            >
+              <img
+                src={`${import.meta.env.BASE_URL}logo-badge.png`}
+                alt=""
+                width={44}
+                height={44}
+                className="w-11 h-11 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
+              />
+              <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
+                동경산책
+              </span>
+            </a>
             <span className="hidden md:inline text-[#D4C5B3] shrink-0" aria-hidden="true">
               /
             </span>
