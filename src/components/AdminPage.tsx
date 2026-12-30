@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   LogOut,
   MessageCircle,
@@ -81,6 +82,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
   // Chart controls
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const [chartBranch, setChartBranch] = useState<BranchId | 'all'>('all');
+  const [trendOpen, setTrendOpen] = useState(false);
 
   // Review inbox controls
   const [branchFilter, setBranchFilter] = useState<BranchId | 'all'>('all');
@@ -157,6 +159,8 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     let rangeViews = 0;
     let reserveClicks = 0;
     let directionsClicks = 0;
+    let todayReserveClicks = 0;
+    let todayDirectionsClicks = 0;
 
     for (const ev of events) {
       if (ev.type === 'page_view') {
@@ -164,8 +168,10 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
         if (last7DaysSet.has(ev.day)) weekViews++;
         if (rangeDaysSet.has(ev.day)) rangeViews++;
       } else if (ev.type === 'reserve_click') {
+        if (ev.day === todayKst) todayReserveClicks++;
         if (rangeDaysSet.has(ev.day)) reserveClicks++;
       } else if (ev.type === 'directions_click') {
+        if (ev.day === todayKst) todayDirectionsClicks++;
         if (rangeDaysSet.has(ev.day)) directionsClicks++;
       }
     }
@@ -183,6 +189,8 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
 
     return {
       todayViews,
+      todayReserveClicks,
+      todayDirectionsClicks,
       weekViews,
       reserveClicks,
       directionsClicks,
@@ -503,11 +511,11 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               <img
                 src={`${import.meta.env.BASE_URL}logo-badge.png`}
                 alt=""
-                width={44}
-                height={44}
-                className="w-11 h-11 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
+                width={48}
+                height={48}
+                className="w-12 h-12 rounded-full bg-white object-cover shrink-0 border-2 border-[#D8C5AE] shadow-sm"
               />
-              <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
+              <span className="font-serif-display text-xl font-bold text-[#2F241D] whitespace-nowrap shrink-0">
                 동경산책
               </span>
             </a>
@@ -527,17 +535,6 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
             >
               <Plus className="w-4 h-4" />
               <span>후기 등록</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onNavigateGuest}
-              aria-label="손님 화면"
-              title="손님 화면"
-              className="min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">손님 화면</span>
             </button>
 
             <button
@@ -572,7 +569,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               </p>
             </div>
             <p className="text-xs text-[#756254]">
-              클릭·전환율 지표는 아래 선택 기간(최근 {rangeDays}일) 기준
+              클릭·전환율 지표는 선택 기간(최근 {rangeDays}일) 기준
             </p>
           </div>
 
@@ -611,212 +608,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
           </div>
         </section>
 
-        {/* 2. Trend Chart (7d / 30d + Branch breakdown) */}
-        <section className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div>
-              <h2 className="text-lg font-semibold text-[#2F241D]">
-                유입 · 예약 · 길찾기 추이
-              </h2>
-              <p className="text-xs text-[#756254] mt-0.5">
-                막대: 지점별 페이지 유입(page_view) · 선: 예약 클릭(reserve_click) 및 길찾기 클릭(directions_click)
-                <span className="block text-[11px] text-[#8C7A6B] mt-0.5">
-                  방문 유입·클릭은 사이트 오픈(2026-12-30)부터 수집됩니다. 12월 한 달 후기 건수는 아래 ‘12월 실제 후기 추이’ 차트를 보세요.
-                </span>
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Branch Filter */}
-              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setChartBranch('all')}
-                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                    chartBranch === 'all'
-                      ? 'bg-[#5C4033] text-white'
-                      : 'text-[#6B584A] hover:text-[#2F241D]'
-                  }`}
-                >
-                  전체
-                </button>
-                {BRANCH_ORDER.map((bId) => (
-                  <button
-                    key={bId}
-                    type="button"
-                    onClick={() => setChartBranch(bId)}
-                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                      chartBranch === bId
-                        ? 'bg-[#5C4033] text-white'
-                        : 'text-[#6B584A] hover:text-[#2F241D]'
-                    }`}
-                  >
-                    {BRANCHES[bId].shortName}
-                  </button>
-                ))}
-              </div>
-
-              {/* 7d / 30d Toggle */}
-              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setRangeDays(7)}
-                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                    rangeDays === 7
-                      ? 'bg-[#C45C3E] text-white'
-                      : 'text-[#6B584A] hover:text-[#2F241D]'
-                  }`}
-                >
-                  최근 7일
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRangeDays(30)}
-                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                    rangeDays === 30
-                      ? 'bg-[#C45C3E] text-white'
-                      : 'text-[#6B584A] hover:text-[#2F241D]'
-                  }`}
-                >
-                  최근 30일
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="h-[300px] sm:h-[340px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={chartData}
-                margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#EFE7DB" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11, fill: '#756254' }}
-                  axisLine={{ stroke: '#E5D9C8' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fontSize: 11, fill: '#756254' }}
-                  axisLine={false}
-                  tickLine={false}
-                  allowDecimals={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#FAF6F0',
-                    border: '1px solid #E5D9C8',
-                    borderRadius: '12px',
-                    fontSize: '12px',
-                    color: '#2F241D',
-                  }}
-                />
-                <Legend
-                  wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }}
-                />
-
-                {chartBranch === 'all' ? (
-                  <>
-                    <Bar
-                      dataKey="seongsinViews"
-                      name="성신여대점 유입"
-                      stackId="views"
-                      fill="#D9B99B"
-                      radius={[0, 0, 0, 0]}
-                      maxBarSize={28}
-                    />
-                    <Bar
-                      dataKey="snuViews"
-                      name="서울대입구점 유입"
-                      stackId="views"
-                      fill="#B68B66"
-                      radius={[0, 0, 0, 0]}
-                      maxBarSize={28}
-                    />
-                    <Bar
-                      dataKey="seokchonViews"
-                      name="석촌호수점 유입"
-                      stackId="views"
-                      fill="#855E42"
-                      radius={[6, 6, 0, 0]}
-                      maxBarSize={28}
-                    />
-                  </>
-                ) : (
-                  <Bar
-                    dataKey="pageViews"
-                    name={`${BRANCHES[chartBranch].name} 유입`}
-                    fill="#B68B66"
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={32}
-                  />
-                )}
-
-                <Line
-                  type="monotone"
-                  dataKey="reserveClicks"
-                  name="예약 클릭"
-                  stroke="#C45C3E"
-                  strokeWidth={2.5}
-                  dot={{ r: 3, fill: '#C45C3E' }}
-                  activeDot={{ r: 5 }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="directionsClicks"
-                  name="길찾기 클릭"
-                  stroke="#3E6B52"
-                  strokeWidth={2.5}
-                  dot={{ r: 3, fill: '#3E6B52' }}
-                  activeDot={{ r: 5 }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-
-          {/* Branch Comparison Table */}
-          <div className="mt-6 pt-6 border-t border-[#F0E7DA] overflow-x-auto">
-            <table className="w-full text-sm border-collapse min-w-[520px]">
-              <thead>
-                <tr className="text-xs text-[#8C7A6B] border-b border-[#EFE7DB]">
-                  <th className="text-left font-medium py-2.5 pr-4">지점</th>
-                  <th className="text-right font-medium py-2.5 px-3">유입 ({rangeDays}일)</th>
-                  <th className="text-right font-medium py-2.5 px-3">예약 클릭</th>
-                  <th className="text-right font-medium py-2.5 px-3">길찾기 클릭</th>
-                  <th className="text-right font-medium py-2.5 px-3">클릭 전환율</th>
-                  <th className="text-right font-medium py-2.5 pl-3">평균 별점</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F5EFE6]">
-                {branchSummary.map((row) => (
-                  <tr key={row.branch.id} className="hover:bg-[#FAF6F0]/60 transition-colors">
-                    <td className="py-3 pr-4 font-semibold text-[#2F241D]">
-                      {row.branch.name}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#3B2E26]">
-                      {row.views.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C45C3E] font-medium">
-                      {row.reserve.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#3E6B52] font-medium">
-                      {row.directions.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#2F241D]">
-                      {row.cvr.toFixed(1)}%
-                    </td>
-                    <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#5C4033]">
-                      {row.ratedCount > 0 ? `${row.avgRating.toFixed(1)} (${row.ratedCount})` : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* 2-2. 12월 실제 후기 추이 (지점별 일별 건수) */}
+        {/* 2. 12월 실제 후기 추이 (지점별 일별 건수) */}
         <section
           className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7"
           aria-label="12월 실제 후기 추이"
@@ -1423,6 +1215,239 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
             </div>
           )}
         </section>
+        {/* 5. 웹사이트 유입 · 예약 · 길찾기 추이 (기본 접힘 아코디언) */}
+        <section
+          className="rounded-3xl bg-white border border-[#E5D9C8]"
+          aria-label="웹사이트 유입 · 예약 · 길찾기 추이"
+        >
+          <button
+            type="button"
+            onClick={() => setTrendOpen((open) => !open)}
+            aria-expanded={trendOpen}
+            aria-controls="website-trend-panel"
+            className="w-full flex items-center justify-between gap-3 px-5 sm:px-7 py-4 sm:py-5 text-left cursor-pointer"
+          >
+            <span className="min-w-0">
+              <span className="flex items-center gap-2 text-base sm:text-lg font-semibold text-[#2F241D]">
+                웹사이트 유입 · 예약 · 길찾기 추이
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 text-[#756254] transition-transform ${trendOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className="block text-xs text-[#756254] mt-1 tabular-nums">
+                오늘 {kpis.todayViews.toLocaleString()}회 · 예약 {kpis.todayReserveClicks} · 길찾기 {kpis.todayDirectionsClicks}
+              </span>
+            </span>
+            <span className="text-xs font-medium text-[#C45C3E] whitespace-nowrap shrink-0">
+              {trendOpen ? '접기' : '펼치기'}
+            </span>
+          </button>
+
+          {trendOpen && (
+            <div id="website-trend-panel" className="px-5 sm:px-7 pb-5 sm:pb-7">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pt-4 border-t border-[#F0E7DA]">
+                <div>
+                  <p className="text-xs text-[#756254] mt-0.5">
+                    막대: 지점별 페이지 유입(page_view) · 선: 예약 클릭(reserve_click) 및 길찾기 클릭(directions_click)
+                    <span className="block text-[11px] text-[#8C7A6B] mt-0.5">
+                      방문 유입·클릭은 사이트 오픈(2026-12-30)부터 수집됩니다. 12월 한 달 후기 건수는 위 ‘12월 실제 후기 추이’ 차트를 보세요.
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+              {/* Branch Filter */}
+              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setChartBranch('all')}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    chartBranch === 'all'
+                      ? 'bg-[#5C4033] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  전체
+                </button>
+                {BRANCH_ORDER.map((bId) => (
+                  <button
+                    key={bId}
+                    type="button"
+                    onClick={() => setChartBranch(bId)}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      chartBranch === bId
+                        ? 'bg-[#5C4033] text-white'
+                        : 'text-[#6B584A] hover:text-[#2F241D]'
+                    }`}
+                  >
+                    {BRANCHES[bId].shortName}
+                  </button>
+                ))}
+              </div>
+
+              {/* 7d / 30d Toggle */}
+              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setRangeDays(7)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    rangeDays === 7
+                      ? 'bg-[#C45C3E] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  최근 7일
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRangeDays(30)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    rangeDays === 30
+                      ? 'bg-[#C45C3E] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  최근 30일
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-[300px] sm:h-[340px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={chartData}
+                margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#EFE7DB" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11, fill: '#756254' }}
+                  axisLine={{ stroke: '#E5D9C8' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#756254' }}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#FAF6F0',
+                    border: '1px solid #E5D9C8',
+                    borderRadius: '12px',
+                    fontSize: '12px',
+                    color: '#2F241D',
+                  }}
+                />
+                <Legend
+                  wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }}
+                />
+
+                {chartBranch === 'all' ? (
+                  <>
+                    <Bar
+                      dataKey="seongsinViews"
+                      name="성신여대점 유입"
+                      stackId="views"
+                      fill="#D9B99B"
+                      radius={[0, 0, 0, 0]}
+                      maxBarSize={28}
+                    />
+                    <Bar
+                      dataKey="snuViews"
+                      name="서울대입구점 유입"
+                      stackId="views"
+                      fill="#B68B66"
+                      radius={[0, 0, 0, 0]}
+                      maxBarSize={28}
+                    />
+                    <Bar
+                      dataKey="seokchonViews"
+                      name="석촌호수점 유입"
+                      stackId="views"
+                      fill="#855E42"
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={28}
+                    />
+                  </>
+                ) : (
+                  <Bar
+                    dataKey="pageViews"
+                    name={`${BRANCHES[chartBranch].name} 유입`}
+                    fill="#B68B66"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={32}
+                  />
+                )}
+
+                <Line
+                  type="monotone"
+                  dataKey="reserveClicks"
+                  name="예약 클릭"
+                  stroke="#C45C3E"
+                  strokeWidth={2.5}
+                  dot={{ r: 3, fill: '#C45C3E' }}
+                  activeDot={{ r: 5 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="directionsClicks"
+                  name="길찾기 클릭"
+                  stroke="#3E6B52"
+                  strokeWidth={2.5}
+                  dot={{ r: 3, fill: '#3E6B52' }}
+                  activeDot={{ r: 5 }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Branch Comparison Table */}
+          <div className="mt-6 pt-6 border-t border-[#F0E7DA] overflow-x-auto">
+            <table className="w-full text-sm border-collapse min-w-[520px]">
+              <thead>
+                <tr className="text-xs text-[#8C7A6B] border-b border-[#EFE7DB]">
+                  <th className="text-left font-medium py-2.5 pr-4">지점</th>
+                  <th className="text-right font-medium py-2.5 px-3">유입 ({rangeDays}일)</th>
+                  <th className="text-right font-medium py-2.5 px-3">예약 클릭</th>
+                  <th className="text-right font-medium py-2.5 px-3">길찾기 클릭</th>
+                  <th className="text-right font-medium py-2.5 px-3">클릭 전환율</th>
+                  <th className="text-right font-medium py-2.5 pl-3">평균 별점</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F5EFE6]">
+                {branchSummary.map((row) => (
+                  <tr key={row.branch.id} className="hover:bg-[#FAF6F0]/60 transition-colors">
+                    <td className="py-3 pr-4 font-semibold text-[#2F241D]">
+                      {row.branch.name}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#3B2E26]">
+                      {row.views.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C45C3E] font-medium">
+                      {row.reserve.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#3E6B52] font-medium">
+                      {row.directions.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#2F241D]">
+                      {row.cvr.toFixed(1)}%
+                    </td>
+                    <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#5C4033]">
+                      {row.ratedCount > 0 ? `${row.avgRating.toFixed(1)} (${row.ratedCount})` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+            </div>
+          )}
+        </section>
+
       </main>
 
       <TelegramImportModal
