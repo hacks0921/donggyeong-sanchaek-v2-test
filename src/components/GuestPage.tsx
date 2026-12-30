@@ -77,12 +77,22 @@ export function GuestPage({ onNavigateAdmin }: GuestPageProps) {
     <div className="min-h-screen bg-[#FAF6F0] text-[#2F241D]">
       {/* Top Bar Contract: 3 clean zones (Brand | 4 Nav Links | 1 Primary CTA) */}
       <header className="bg-[#FAF6F0] border-b border-[#EAE0D2]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="#top"
-            className="font-serif-display text-xl font-bold tracking-tight text-[#2F241D] whitespace-nowrap shrink-0"
+            aria-label="동경산책 홈"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 text-[#2F241D]"
           >
-            동경산책
+            <img
+              src={`${import.meta.env.BASE_URL}logo.png`}
+              alt=""
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-full bg-white object-cover shrink-0 border border-[#E5D9C8] shadow-sm"
+            />
+            <span className="font-serif-display text-xl font-bold tracking-tight whitespace-nowrap shrink-0">
+              동경산책
+            </span>
           </a>
 
           <nav
