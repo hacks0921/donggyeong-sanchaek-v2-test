@@ -1,0 +1,108 @@
+export type BranchId = 'seongsin' | 'snu' | 'seokchon';
+
+export type AnalyticsEventType = 'page_view' | 'reserve_click' | 'directions_click';
+
+export type ReviewTag = '맛' | '분위기' | '서비스' | '대기' | '재방문';
+
+export type ReviewSentiment = 'praise' | 'improve';
+
+export type ReviewSource = 'site' | 'telegram';
+
+export interface AnalyticsEvent {
+  id: string;
+  branch: BranchId;
+  type: AnalyticsEventType;
+  day: string; // YYYY-MM-DD in KST
+  ts: number;
+  sessionId: string;
+}
+
+export interface AdminReply {
+  text: string;
+  repliedAt: number;
+}
+
+export interface Review {
+  id: string;
+  branch: BranchId;
+  authorName: string;
+  rating: number;
+  content: string;
+  tags: ReviewTag[];
+  sentiment: ReviewSentiment;
+  source: ReviewSource;
+  createdAt: number;
+  confirmed: boolean;
+  adminReply: AdminReply | null;
+  commentCount: number;
+  postedAt?: string;
+  sourceUrl?: string;
+  demo?: boolean;
+}
+
+export interface ReviewComment {
+  id: string;
+  reviewId: string;
+  authorName: string;
+  text: string;
+  isAdmin: boolean;
+  createdAt: number;
+}
+
+export interface TelegramImportItem {
+  branch: BranchId;
+  authorName: string;
+  rating: number;
+  content: string;
+  sentiment?: ReviewSentiment;
+  postedAt?: string;
+  sourceUrl?: string;
+}
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  japaneseName: string;
+  price: number;
+  description: string;
+  image: string;
+  note?: string;
+}
+
+export interface SetRecommendation {
+  id: string;
+  occasion: '커플' | '혼밥' | '모임';
+  title: string;
+  serving: string;
+  priceRange: string;
+  items: string[];
+  tip: string;
+}
+
+export interface BranchInfo {
+  id: BranchId;
+  name: string;
+  shortName: string;
+  neighborhood: string;
+  tagline: string;
+  address: string;
+  subwayNote: string;
+  hours: string;
+  breakTime: string;
+  lastOrder: string;
+  phone: string;
+  reserveUrl: string;
+  maps: {
+    naver: string;
+    kakao: string;
+    google: string;
+  };
+  menus: MenuItem[];
+  sets: SetRecommendation[];
+}
+
+export interface KeywordCount {
+  keyword: string;
+  count: number;
+  ratio: number;
+}

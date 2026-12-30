@@ -1,0 +1,8 @@
+{
+  "name": "동경산책",
+  "description": "일본 가정식 식당 동경산책(성신여대점·서울대입구점·석촌호수점) 모바일 안내 및 사장님 운영 대시보드",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

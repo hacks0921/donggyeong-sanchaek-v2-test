@@ -1,0 +1,1283 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  LogOut,
+  MessageCircle,
+  Send,
+  ShieldAlert,
+  Star,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { BRANCH_ORDER, BRANCHES } from '../data/branches';
+import {
+  formatKoreanDateTime,
+  formatShortDay,
+  getKstDayString,
+  getRecentKstDays,
+} from '../lib/date';
+import { computeKeywordTrends } from '../lib/keywords';
+import {
+  addComment,
+  deleteReview,
+  getAnalyticsEvents,
+  getComments,
+  getReviews,
+  OWNER_EMAIL,
+  seedDemoData,
+  setReviewAdminReply,
+  signInWithGoogle,
+  signOutAdmin,
+  subscribeAuth,
+  subscribeStore,
+  toggleReviewConfirmed,
+} from '../lib/store';
+import type {
+  AnalyticsEvent,
+  BranchId,
+  Review,
+  ReviewComment,
+  ReviewSentiment,
+} from '../types';
+import { TelegramImportModal } from './TelegramImportModal';
+
+interface AdminPageProps {
+  onNavigateGuest: () => void;
+}
+
+export function AdminPage({ onNavigateGuest }: AdminPageProps) {
+  const [authResolved, setAuthResolved] = useState(false);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [seedBusy, setSeedBusy] = useState(false);
+
+  // Store state (real-time via subscribeStore)
+  const [events, setEvents] = useState<AnalyticsEvent[]>(() => getAnalyticsEvents());
+  const [reviews, setReviews] = useState<Review[]>(() => getReviews());
+  const [comments, setComments] = useState<ReviewComment[]>(() => getComments());
+
+  // Chart controls
+  const [rangeDays, setRangeDays] = useState<7 | 30>(7);
+  const [chartBranch, setChartBranch] = useState<BranchId | 'all'>('all');
+
+  // Review inbox controls
+  const [branchFilter, setBranchFilter] = useState<BranchId | 'all'>('all');
+  const [sentimentFilter, setSentimentFilter] = useState<ReviewSentiment | 'all'>('all');
+  const [onlyUnconfirmed, setOnlyUnconfirmed] = useState(false);
+
+  // Reply / Delete / Comments / Import state
+  const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expandedCommentReviewId, setExpandedCommentReviewId] = useState<string | null>(null);
+  const [adminCommentDraft, setAdminCommentDraft] = useState('');
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [bannerMessage, setBannerMessage] = useState('');
+
+  useEffect(() => {
+    return subscribeAuth((user) => {
+      setSignedInEmail(user?.email ?? null);
+      setAuthResolved(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeStore(() => {
+      setEvents(getAnalyticsEvents());
+      setReviews(getReviews());
+      setComments(getComments());
+    });
+  }, []);
+
+  const isAuthorizedOwner =
+    signedInEmail !== null &&
+    signedInEmail.toLowerCase() === OWNER_EMAIL.toLowerCase();
+
+  const handleGoogleSignIn = async () => {
+    setAuthNotice('');
+    setAuthBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthNotice('로그인 창이 닫혔습니다. 다시 시도해 주세요.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthNotice('팝업이 차단되었습니다. 주소창의 팝업 차단을 허용한 뒤 다시 시도해 주세요.');
+      } else {
+        setAuthNotice(
+          'Google 로그인에 실패했습니다: ' + ((err as Error)?.message || code)
+        );
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutAdmin();
+    } catch {
+      // ignore
+    }
+    setAuthNotice('');
+  };
+
+  const handleSeedDemo = async () => {
+    if (seedBusy) return;
+    setSeedBusy(true);
+    try {
+      const res = await seedDemoData();
+      if (res.events === 0 && res.reviews === 0) {
+        flashBanner('이미 예시 데이터가 들어 있습니다.');
+      } else {
+        flashBanner(
+          `예시 데이터를 넣었습니다. (유입·클릭 ${res.events}건, 예시 후기 ${res.reviews}건)`
+        );
+      }
+    } catch (err) {
+      flashBanner('예시 데이터 입력에 실패했습니다: ' + ((err as Error)?.message || ''));
+    } finally {
+      setSeedBusy(false);
+    }
+  };
+
+  // Analytics calculations
+  const todayKst = getKstDayString();
+  const last7DaysSet = useMemo(() => new Set(getRecentKstDays(7)), []);
+  const rangeDayList = useMemo(() => getRecentKstDays(rangeDays), [rangeDays]);
+  const rangeDaysSet = useMemo(() => new Set(rangeDayList), [rangeDayList]);
+
+  const kpis = useMemo(() => {
+    let todayViews = 0;
+    let weekViews = 0;
+    let rangeViews = 0;
+    let reserveClicks = 0;
+    let directionsClicks = 0;
+
+    for (const ev of events) {
+      if (ev.type === 'page_view') {
+        if (ev.day === todayKst) todayViews++;
+        if (last7DaysSet.has(ev.day)) weekViews++;
+        if (rangeDaysSet.has(ev.day)) rangeViews++;
+      } else if (ev.type === 'reserve_click') {
+        if (rangeDaysSet.has(ev.day)) reserveClicks++;
+      } else if (ev.type === 'directions_click') {
+        if (rangeDaysSet.has(ev.day)) directionsClicks++;
+      }
+    }
+
+    const conversionRate =
+      rangeViews > 0 ? ((reserveClicks + directionsClicks) / rangeViews) * 100 : 0;
+    const avgRating =
+      reviews.length > 0
+        ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+        : 0;
+    const unconfirmedCount = reviews.filter((r) => !r.confirmed).length;
+    const improveCount = reviews.filter((r) => r.sentiment === 'improve').length;
+
+    return {
+      todayViews,
+      weekViews,
+      reserveClicks,
+      directionsClicks,
+      conversionRate,
+      avgRating,
+      unconfirmedCount,
+      improveCount,
+    };
+  }, [events, reviews, todayKst, last7DaysSet, rangeDaysSet]);
+
+  // Daily trend chart data
+  const chartData = useMemo(() => {
+    const byDay = new Map<
+      string,
+      {
+        day: string;
+        label: string;
+        seongsinViews: number;
+        snuViews: number;
+        seokchonViews: number;
+        pageViews: number;
+        reserveClicks: number;
+        directionsClicks: number;
+      }
+    >();
+
+    for (const day of rangeDayList) {
+      byDay.set(day, {
+        day,
+        label: formatShortDay(day),
+        seongsinViews: 0,
+        snuViews: 0,
+        seokchonViews: 0,
+        pageViews: 0,
+        reserveClicks: 0,
+        directionsClicks: 0,
+      });
+    }
+
+    for (const ev of events) {
+      const bucket = byDay.get(ev.day);
+      if (!bucket) continue;
+      if (chartBranch !== 'all' && ev.branch !== chartBranch) continue;
+
+      if (ev.type === 'page_view') {
+        bucket.pageViews += 1;
+        if (ev.branch === 'seongsin') bucket.seongsinViews += 1;
+        else if (ev.branch === 'snu') bucket.snuViews += 1;
+        else if (ev.branch === 'seokchon') bucket.seokchonViews += 1;
+      } else if (ev.type === 'reserve_click') {
+        bucket.reserveClicks += 1;
+      } else if (ev.type === 'directions_click') {
+        bucket.directionsClicks += 1;
+      }
+    }
+
+    return Array.from(byDay.values());
+  }, [events, rangeDayList, chartBranch]);
+
+  // Branch summary breakdown table for selected range
+  const branchSummary = useMemo(() => {
+    return BRANCH_ORDER.map((bId) => {
+      let views = 0;
+      let reserve = 0;
+      let directions = 0;
+      for (const ev of events) {
+        if (ev.branch !== bId || !rangeDaysSet.has(ev.day)) continue;
+        if (ev.type === 'page_view') views++;
+        else if (ev.type === 'reserve_click') reserve++;
+        else if (ev.type === 'directions_click') directions++;
+      }
+      const cvr = views > 0 ? ((reserve + directions) / views) * 100 : 0;
+      const bReviews = reviews.filter((r) => r.branch === bId);
+      const bAvg =
+        bReviews.length > 0
+          ? bReviews.reduce((s, r) => s + r.rating, 0) / bReviews.length
+          : 0;
+      return {
+        branch: BRANCHES[bId],
+        views,
+        reserve,
+        directions,
+        cvr,
+        reviewCount: bReviews.length,
+        avgRating: bAvg,
+      };
+    });
+  }, [events, reviews, rangeDaysSet]);
+
+  // Keyword trends
+  const { praiseTop8, improveTop8 } = useMemo(
+    () => computeKeywordTrends(reviews),
+    [reviews]
+  );
+
+  // Filtered reviews for inbox
+  const filteredReviews = useMemo(() => {
+    return reviews.filter((r) => {
+      if (branchFilter !== 'all' && r.branch !== branchFilter) return false;
+      if (sentimentFilter !== 'all' && r.sentiment !== sentimentFilter) return false;
+      if (onlyUnconfirmed && r.confirmed) return false;
+      return true;
+    });
+  }, [reviews, branchFilter, sentimentFilter, onlyUnconfirmed]);
+
+  const commentsByReview = useMemo(() => {
+    const map = new Map<string, ReviewComment[]>();
+    for (const c of comments) {
+      const list = map.get(c.reviewId) || [];
+      list.push(c);
+      map.set(c.reviewId, list);
+    }
+    return map;
+  }, [comments]);
+
+  const flashBanner = (msg: string) => {
+    setBannerMessage(msg);
+    window.setTimeout(() => {
+      setBannerMessage((prev) => (prev === msg ? '' : prev));
+    }, 3500);
+  };
+
+  // Auth Gate Screen (not signed in OR unauthorized email)
+  if (!isAuthorizedOwner) {
+    return (
+      <div className="min-h-screen bg-[#FAF6F0] text-[#2F241D] flex flex-col">
+        <header className="border-b border-[#E5D9C8] bg-white">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <span className="font-serif-display text-lg font-bold text-[#2F241D]">
+              동경산책 관리자
+            </span>
+            <button
+              type="button"
+              onClick={onNavigateGuest}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-medium text-[#5C4033] hover:bg-[#FAF6F0] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>손님 화면으로</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-md rounded-3xl bg-white border border-[#E5D9C8] p-7 sm:p-8">
+            {!authResolved ? (
+              <div className="space-y-3 py-8 text-center">
+                <p className="text-sm font-medium text-[#5C4033]">로그인 상태를 확인하고 있습니다…</p>
+                <p className="text-xs text-[#8C7A6B]">잠시만 기다려 주세요.</p>
+              </div>
+            ) : signedInEmail && !isAuthorizedOwner ? (
+              <div className="space-y-5">
+                <div className="w-12 h-12 rounded-2xl bg-[#FDF2F0] text-[#B9382C] flex items-center justify-center">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div>
+                  <h1 className="font-serif-display text-xl font-semibold text-[#2F241D] mb-2">
+                    관리자 접근 권한이 없습니다
+                  </h1>
+                  <p className="text-sm leading-relaxed text-[#5C4033]">
+                    현재 로그인된 계정(
+                    <strong className="font-mono text-xs text-[#2F241D]">
+                      {signedInEmail}
+                    </strong>
+                    )은 허용된 사장님 계정이 아닙니다.{' '}
+                    <span className="font-mono text-xs font-semibold text-[#C45C3E]">
+                      {OWNER_EMAIL}
+                    </span>{' '}
+                    계정으로만 접근할 수 있습니다.
+                  </p>
+                </div>
+                <div className="flex flex-col gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#5C4033] hover:bg-[#432E24] text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    다른 계정으로 다시 로그인
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNavigateGuest}
+                    className="w-full min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-[#756254] hover:text-[#2F241D] cursor-pointer"
+                  >
+                    손님 화면으로 돌아가기
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div>
+                  <p className="text-xs font-medium text-[#C45C3E] mb-1.5">
+                    사장님 전용 대시보드
+                  </p>
+                  <h1 className="font-serif-display text-2xl font-semibold text-[#2F241D] mb-2">
+                    동경산책 운영 로그인
+                  </h1>
+                  <p className="text-xs sm:text-sm leading-relaxed text-[#756254]">
+                    지점별 유입·전환 지표와 통합 리뷰 관리는 승인된 사장님 계정(
+                    <span className="font-mono text-[#5C4033]">{OWNER_EMAIL}</span>
+                    )만 이용할 수 있습니다.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={authBusy}
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#C45C3E] hover:bg-[#A5482D] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                  >
+                    <span className="font-bold">G</span>
+                    <span>{authBusy ? 'Google 로그인 진행 중…' : 'Google 계정으로 로그인'}</span>
+                  </button>
+                  {authNotice && (
+                    <p className="text-xs text-[#B9382C] font-medium">{authNotice}</p>
+                  )}
+                </div>
+
+                <div className="pt-4 border-t border-[#F0E7DA]">
+                  <p className="text-[11px] leading-relaxed text-[#8C7A6B]">
+                    Firebase Google 로그인으로 보호됩니다. 지정된 사장님 계정으로 로그인해 주세요.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#FAF6F0] text-[#2F241D]">
+      {/* Dashboard Top Bar */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5D9C8]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap">
+              동경산책
+            </span>
+            <span className="text-[#D4C5B3]" aria-hidden="true">/</span>
+            <span className="text-sm font-medium text-[#756254] truncate">
+              사장님 운영 대시보드
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleSeedDemo}
+              disabled={seedBusy}
+              title="30일치 예시 유입·클릭 데이터와 예시 후기를 넣습니다 (테스트용)"
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+            >
+              <span>{seedBusy ? '넣는 중…' : '예시 데이터'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#C45C3E] hover:bg-[#A5482D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">텔레그램 후기 불러오기</span>
+              <span className="sm:hidden">텔레그램 불러오기</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onNavigateGuest}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">손님 화면</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              aria-label="로그아웃"
+              title={`${signedInEmail} 로그아웃`}
+              className="min-h-[40px] min-w-[40px] rounded-xl text-[#756254] hover:bg-[#FAF6F0] hover:text-[#2F241D] inline-flex items-center justify-center cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+        {bannerMessage && (
+          <div className="px-4 py-3 rounded-2xl bg-[#EEF3EE] text-[#2E5238] text-sm font-medium">
+            {bannerMessage}
+          </div>
+        )}
+
+        {/* 1. 8 KPI Cards */}
+        <section aria-label="핵심 운영 지표">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
+            <div>
+              <h1 className="font-serif-display text-2xl font-semibold text-[#2F241D]">
+                지점 통합 현황
+              </h1>
+              <p className="text-xs text-[#756254] mt-0.5 tabular-nums">
+                기준일 {todayKst} (KST) · 계정 {signedInEmail}
+              </p>
+            </div>
+            <p className="text-xs text-[#756254]">
+              클릭·전환율 지표는 아래 선택 기간(최근 {rangeDays}일) 기준
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            <KpiCard label="오늘 유입" value={`${kpis.todayViews.toLocaleString()}`} unit="회" sub="오늘 page_view (KST)" />
+            <KpiCard label="이번 주 유입" value={`${kpis.weekViews.toLocaleString()}`} unit="회" sub="최근 7일 page_view" />
+            <KpiCard label="예약 클릭" value={`${kpis.reserveClicks.toLocaleString()}`} unit="건" sub={`최근 ${rangeDays}일 reserve_click`} />
+            <KpiCard label="길찾기 클릭" value={`${kpis.directionsClicks.toLocaleString()}`} unit="건" sub={`최근 ${rangeDays}일 directions_click`} />
+            <KpiCard
+              label="클릭 전환율"
+              value={`${kpis.conversionRate.toFixed(1)}`}
+              unit="%"
+              sub="(예약+길찾기) / 유입"
+              highlight
+            />
+            <KpiCard
+              label="전체 평균 별점"
+              value={reviews.length > 0 ? kpis.avgRating.toFixed(2) : '0.00'}
+              unit="/ 5.0"
+              sub={`전체 후기 ${reviews.length}건`}
+            />
+            <KpiCard
+              label="미확인 후기"
+              value={`${kpis.unconfirmedCount}`}
+              unit="건"
+              sub="사장님 확인 대기"
+              alert={kpis.unconfirmedCount > 0}
+            />
+            <KpiCard
+              label="아쉬움 후기"
+              value={`${kpis.improveCount}`}
+              unit="건"
+              sub="개선 필요(3점 이하·불만)"
+              alert={kpis.improveCount > 0}
+            />
+          </div>
+        </section>
+
+        {/* 2. Trend Chart (7d / 30d + Branch breakdown) */}
+        <section className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 className="text-lg font-semibold text-[#2F241D]">
+                유입 · 예약 · 길찾기 추이
+              </h2>
+              <p className="text-xs text-[#756254] mt-0.5">
+                막대: 지점별 페이지 유입(page_view) · 선: 예약 클릭(reserve_click) 및 길찾기 클릭(directions_click)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Branch Filter */}
+              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setChartBranch('all')}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    chartBranch === 'all'
+                      ? 'bg-[#5C4033] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  전체
+                </button>
+                {BRANCH_ORDER.map((bId) => (
+                  <button
+                    key={bId}
+                    type="button"
+                    onClick={() => setChartBranch(bId)}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      chartBranch === bId
+                        ? 'bg-[#5C4033] text-white'
+                        : 'text-[#6B584A] hover:text-[#2F241D]'
+                    }`}
+                  >
+                    {BRANCHES[bId].shortName}
+                  </button>
+                ))}
+              </div>
+
+              {/* 7d / 30d Toggle */}
+              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setRangeDays(7)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    rangeDays === 7
+                      ? 'bg-[#C45C3E] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  최근 7일
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRangeDays(30)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    rangeDays === 30
+                      ? 'bg-[#C45C3E] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  최근 30일
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-[300px] sm:h-[340px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={chartData}
+                margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#EFE7DB" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11, fill: '#756254' }}
+                  axisLine={{ stroke: '#E5D9C8' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#756254' }}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#FAF6F0',
+                    border: '1px solid #E5D9C8',
+                    borderRadius: '12px',
+                    fontSize: '12px',
+                    color: '#2F241D',
+                  }}
+                />
+                <Legend
+                  wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }}
+                />
+
+                {chartBranch === 'all' ? (
+                  <>
+                    <Bar
+                      dataKey="seongsinViews"
+                      name="성신여대점 유입"
+                      stackId="views"
+                      fill="#D9B99B"
+                      radius={[0, 0, 0, 0]}
+                      maxBarSize={28}
+                    />
+                    <Bar
+                      dataKey="snuViews"
+                      name="서울대입구점 유입"
+                      stackId="views"
+                      fill="#B68B66"
+                      radius={[0, 0, 0, 0]}
+                      maxBarSize={28}
+                    />
+                    <Bar
+                      dataKey="seokchonViews"
+                      name="석촌호수점 유입"
+                      stackId="views"
+                      fill="#855E42"
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={28}
+                    />
+                  </>
+                ) : (
+                  <Bar
+                    dataKey="pageViews"
+                    name={`${BRANCHES[chartBranch].name} 유입`}
+                    fill="#B68B66"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={32}
+                  />
+                )}
+
+                <Line
+                  type="monotone"
+                  dataKey="reserveClicks"
+                  name="예약 클릭"
+                  stroke="#C45C3E"
+                  strokeWidth={2.5}
+                  dot={{ r: 3, fill: '#C45C3E' }}
+                  activeDot={{ r: 5 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="directionsClicks"
+                  name="길찾기 클릭"
+                  stroke="#3E6B52"
+                  strokeWidth={2.5}
+                  dot={{ r: 3, fill: '#3E6B52' }}
+                  activeDot={{ r: 5 }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Branch Comparison Table */}
+          <div className="mt-6 pt-6 border-t border-[#F0E7DA] overflow-x-auto">
+            <table className="w-full text-sm border-collapse min-w-[520px]">
+              <thead>
+                <tr className="text-xs text-[#8C7A6B] border-b border-[#EFE7DB]">
+                  <th className="text-left font-medium py-2.5 pr-4">지점</th>
+                  <th className="text-right font-medium py-2.5 px-3">유입 ({rangeDays}일)</th>
+                  <th className="text-right font-medium py-2.5 px-3">예약 클릭</th>
+                  <th className="text-right font-medium py-2.5 px-3">길찾기 클릭</th>
+                  <th className="text-right font-medium py-2.5 px-3">클릭 전환율</th>
+                  <th className="text-right font-medium py-2.5 pl-3">평균 별점</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F5EFE6]">
+                {branchSummary.map((row) => (
+                  <tr key={row.branch.id} className="hover:bg-[#FAF6F0]/60 transition-colors">
+                    <td className="py-3 pr-4 font-semibold text-[#2F241D]">
+                      {row.branch.name}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#3B2E26]">
+                      {row.views.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C45C3E] font-medium">
+                      {row.reserve.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-[#3E6B52] font-medium">
+                      {row.directions.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#2F241D]">
+                      {row.cvr.toFixed(1)}%
+                    </td>
+                    <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#5C4033]">
+                      {row.reviewCount > 0 ? `${row.avgRating.toFixed(1)} (${row.reviewCount})` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* 3. Review Keyword Trends (Praise TOP 8 & Improve TOP 8) */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="rounded-3xl bg-white border border-[#E5D9C8] p-6">
+            <div className="flex items-baseline justify-between gap-2 mb-5">
+              <div>
+                <h2 className="text-base font-semibold text-[#2F241D]">
+                  칭찬 키워드 TOP 8
+                </h2>
+                <p className="text-xs text-[#756254] mt-0.5">
+                  칭찬 후기 본문 및 태그 빈도순 집계
+                </p>
+              </div>
+              <span className="text-xs font-medium text-[#3E6B52] tabular-nums">
+                칭찬 {reviews.filter((r) => r.sentiment === 'praise').length}건 분석
+              </span>
+            </div>
+
+            {praiseTop8.length === 0 ? (
+              <p className="text-xs text-[#8C7A6B] py-8 text-center">
+                아직 집계할 칭찬 후기가 없습니다.
+              </p>
+            ) : (
+              <ol className="space-y-3">
+                {praiseTop8.map((item, idx) => (
+                  <li key={item.keyword} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[#2F241D]">
+                        <span className="font-mono text-[#8C7A6B] mr-2 tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        {item.keyword}
+                      </span>
+                      <span className="font-mono font-semibold text-[#3E6B52] tabular-nums">
+                        {item.count}회
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[#F3ECE1] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#4B6B53]"
+                        style={{ width: `${Math.max(12, item.ratio)}%` }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+
+          <div className="rounded-3xl bg-white border border-[#E5D9C8] p-6">
+            <div className="flex items-baseline justify-between gap-2 mb-5">
+              <div>
+                <h2 className="text-base font-semibold text-[#2F241D]">
+                  개선 키워드 TOP 8
+                </h2>
+                <p className="text-xs text-[#756254] mt-0.5">
+                  아쉬움 후기 본문 및 태그 빈도순 집계
+                </p>
+              </div>
+              <span className="text-xs font-medium text-[#C45C3E] tabular-nums">
+                아쉬움 {reviews.filter((r) => r.sentiment === 'improve').length}건 분석
+              </span>
+            </div>
+
+            {improveTop8.length === 0 ? (
+              <p className="text-xs text-[#8C7A6B] py-8 text-center">
+                현재 접수된 개선 키워드가 없습니다.
+              </p>
+            ) : (
+              <ol className="space-y-3">
+                {improveTop8.map((item, idx) => (
+                  <li key={item.keyword} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[#2F241D]">
+                        <span className="font-mono text-[#8C7A6B] mr-2 tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        {item.keyword}
+                      </span>
+                      <span className="font-mono font-semibold text-[#C45C3E] tabular-nums">
+                        {item.count}회
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[#F3ECE1] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#C45C3E]"
+                        style={{ width: `${Math.max(12, item.ratio)}%` }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </section>
+
+        {/* 4. Unified Review Management Inbox */}
+        <section className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#EFE7DB]">
+            <div>
+              <h2 className="text-lg font-semibold text-[#2F241D]">
+                통합 리뷰 관리함
+              </h2>
+              <p className="text-xs text-[#756254] mt-0.5 tabular-nums">
+                사이트 후기 및 텔레그램 수집 후기 통합 관리 · 현재 표시 {filteredReviews.length}건
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Branch Filter: [전체] [성신] [서울대] [석촌] */}
+              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setBranchFilter('all')}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    branchFilter === 'all'
+                      ? 'bg-[#5C4033] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  전체
+                </button>
+                {BRANCH_ORDER.map((bId) => (
+                  <button
+                    key={bId}
+                    type="button"
+                    onClick={() => setBranchFilter(bId)}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      branchFilter === bId
+                        ? 'bg-[#5C4033] text-white'
+                        : 'text-[#6B584A] hover:text-[#2F241D]'
+                    }`}
+                  >
+                    {BRANCHES[bId].shortName}
+                  </button>
+                ))}
+              </div>
+
+              {/* Sentiment Filter: [전체] [칭찬] [아쉬움] */}
+              <div className="inline-flex p-1 bg-[#FAF6F0] border border-[#E5D9C8] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setSentimentFilter('all')}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    sentimentFilter === 'all'
+                      ? 'bg-[#2F241D] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  전체 감정
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSentimentFilter('praise')}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    sentimentFilter === 'praise'
+                      ? 'bg-[#4B6B53] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  칭찬
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSentimentFilter('improve')}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    sentimentFilter === 'improve'
+                      ? 'bg-[#C45C3E] text-white'
+                      : 'text-[#6B584A] hover:text-[#2F241D]'
+                  }`}
+                >
+                  아쉬움
+                </button>
+              </div>
+
+              {/* Unconfirmed Filter */}
+              <button
+                type="button"
+                onClick={() => setOnlyUnconfirmed((v) => !v)}
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                  onlyUnconfirmed
+                    ? 'bg-[#C45C3E]/12 border-[#C45C3E] text-[#A5482D]'
+                    : 'bg-[#FAF6F0] border-[#E5D9C8] text-[#5C4033] hover:border-[#C8B59E]'
+                }`}
+              >
+                미확인만 보기
+              </button>
+            </div>
+          </div>
+
+          {filteredReviews.length === 0 ? (
+            <div className="py-14 text-center">
+              <p className="text-sm text-[#756254]">
+                선택한 조건에 해당하는 후기가 없습니다.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#EFE7DB]">
+              {filteredReviews.map((review) => {
+                const isEditingReply = editingReplyId === review.id;
+                const isDeleting = confirmDeleteId === review.id;
+                const reviewComments = commentsByReview.get(review.id) || [];
+                const isCommentsOpen = expandedCommentReviewId === review.id;
+
+                return (
+                  <article key={review.id} className="py-6 first:pt-5 last:pb-1">
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                      {/* Left: Review Content & Unboxed Metadata */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#756254] mb-2">
+                          <span className="font-semibold text-sm text-[#2F241D]">
+                            {review.authorName}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-medium text-[#5C4033]">
+                            {BRANCHES[review.branch]?.name}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`font-semibold ${
+                              review.sentiment === 'praise'
+                                ? 'text-[#3E6B52]'
+                                : 'text-[#C45C3E]'
+                            }`}
+                          >
+                            {review.sentiment === 'praise' ? '칭찬' : '아쉬움'}
+                          </span>
+                          {review.demo && (
+                            <>
+                              <span className="px-1.5 py-0.5 rounded bg-[#EFE7DB] text-[#756254] font-medium">
+                                예시
+                              </span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span>
+                            {review.source === 'telegram' ? '텔레그램 수집' : '웹사이트 후기'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-[#2F241D] tabular-nums">
+                            <Star className="w-3.5 h-3.5 fill-[#C45C3E] text-[#C45C3E]" />
+                            {review.rating}.0
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            {formatKoreanDateTime(review.createdAt)}
+                          </span>
+                          {review.sourceUrl && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <a
+                                href={review.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[#5C4033] hover:text-[#C45C3E] underline"
+                              >
+                                원문
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </>
+                          )}
+                        </div>
+
+                        <p className="text-sm leading-relaxed text-[#2F241D] whitespace-pre-line">
+                          {review.content}
+                        </p>
+
+                        {review.tags.length > 0 && (
+                          <p className="mt-2 text-xs text-[#8C7A6B]">
+                            태그: {review.tags.join(' · ')}
+                          </p>
+                        )}
+
+                        {/* Existing Admin Reply */}
+                        {review.adminReply && !isEditingReply && (
+                          <div className="mt-3 p-3.5 rounded-xl bg-[#FAF6F0] border border-[#EAE0D2]">
+                            <div className="flex items-center gap-2 text-xs text-[#756254] mb-1">
+                              <span className="font-semibold text-[#5C4033]">
+                                사장님 답글
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">
+                                {formatKoreanDateTime(review.adminReply.repliedAt)}
+                              </span>
+                            </div>
+                            <p className="text-sm text-[#3B2E26] leading-relaxed">
+                              {review.adminReply.text}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Inline Reply Editor */}
+                        {isEditingReply && (
+                          <div className="mt-3 p-4 rounded-xl bg-[#FAF6F0] border border-[#E5D9C8] space-y-2.5">
+                            <label className="block text-xs font-medium text-[#5C4033]">
+                              사장님 답글 작성 (저장 시 자동 확인완료 처리)
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={replyDraft}
+                              onChange={(e) => setReplyDraft(e.target.value)}
+                              placeholder="손님께 전할 감사 인사 또는 개선 안내를 입력해 주세요."
+                              className="w-full p-3 rounded-xl bg-white border border-[#E5D9C8] text-sm text-[#2F241D] focus:outline-none focus:border-[#C45C3E]"
+                            />
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingReplyId(null);
+                                  setReplyDraft('');
+                                }}
+                                className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium text-[#756254] cursor-pointer"
+                              >
+                                취소
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReviewAdminReply(review.id, replyDraft)
+                                    .then(() => flashBanner('사장님 답글이 저장되었습니다.'))
+                                    .catch(() =>
+                                      flashBanner('답글 저장에 실패했습니다. 다시 시도해 주세요.')
+                                    );
+                                  setEditingReplyId(null);
+                                  setReplyDraft('');
+                                }}
+                                className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#5C4033] hover:bg-[#432E24] text-white text-xs font-semibold cursor-pointer"
+                              >
+                                답글 저장
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Comments inspection & admin comment */}
+                        {isCommentsOpen && (
+                          <div className="mt-3 p-4 rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] space-y-3">
+                            <p className="text-xs font-semibold text-[#5C4033]">
+                              후기 댓글 ({reviewComments.length}개)
+                            </p>
+                            {reviewComments.length === 0 ? (
+                              <p className="text-xs text-[#8C7A6B]">등록된 댓글이 없습니다.</p>
+                            ) : (
+                              <ul className="space-y-2">
+                                {reviewComments.map((c) => (
+                                  <li
+                                    key={c.id}
+                                    className="p-2.5 rounded-lg bg-white border border-[#EFE7DB] text-xs"
+                                  >
+                                    <div className="flex items-center gap-2 text-[#756254] mb-0.5">
+                                      <span className="font-semibold text-[#2F241D]">
+                                        {c.authorName}
+                                        {c.isAdmin ? ' (사장님)' : ''}
+                                      </span>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="tabular-nums">
+                                        {formatKoreanDateTime(c.createdAt)}
+                                      </span>
+                                    </div>
+                                    <p className="text-[#3B2E26]">{c.text}</p>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (!adminCommentDraft.trim()) return;
+                                addComment({
+                                  reviewId: review.id,
+                                  authorName: '동경산책 사장님',
+                                  text: adminCommentDraft.trim(),
+                                  isAdmin: true,
+                                }).catch(() =>
+                                  flashBanner('댓글 등록에 실패했습니다. 다시 시도해 주세요.')
+                                );
+                                setAdminCommentDraft('');
+                              }}
+                              className="flex gap-2"
+                            >
+                              <input
+                                type="text"
+                                value={adminCommentDraft}
+                                onChange={(e) => setAdminCommentDraft(e.target.value)}
+                                placeholder="사장님 이름으로 댓글 남기기"
+                                className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#E5D9C8] text-xs focus:outline-none focus:border-[#C45C3E]"
+                              />
+                              <button
+                                type="submit"
+                                className="min-h-[38px] px-3.5 rounded-xl bg-[#5C4033] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                <span>등록</span>
+                              </button>
+                            </form>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Right: Action Controls */}
+                      <div className="flex flex-wrap lg:flex-col items-center lg:items-end gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toggleReviewConfirmed(review.id).catch(() =>
+                              flashBanner('확인 상태 변경에 실패했습니다. 다시 시도해 주세요.')
+                            );
+                          }}
+                          className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
+                            review.confirmed
+                              ? 'bg-[#EEF3EE] border-[#C6DAC9] text-[#2E5238]'
+                              : 'bg-[#FAF6F0] border-[#E5D9C8] text-[#5C4033] hover:border-[#C45C3E]'
+                          }`}
+                        >
+                          {review.confirmed ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>확인완료</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>확인 처리</span>
+                            </>
+                          )}
+                        </button>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingReplyId(review.id);
+                              setReplyDraft(review.adminReply?.text || '');
+                            }}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] whitespace-nowrap cursor-pointer"
+                          >
+                            {review.adminReply ? '답글 수정' : '사장님 답글'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCommentReviewId((prev) =>
+                                prev === review.id ? null : review.id
+                              )
+                            }
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span className="tabular-nums">{reviewComments.length}</span>
+                          </button>
+
+                          {isDeleting ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteReview(review.id)
+                                    .then(() => flashBanner('선택한 후기를 삭제했습니다.'))
+                                    .catch(() =>
+                                      flashBanner('후기 삭제에 실패했습니다. 다시 시도해 주세요.')
+                                    );
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#B9382C] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                              >
+                                삭제 확인
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[38px] px-2 py-1.5 rounded-xl text-xs text-[#756254] cursor-pointer"
+                              >
+                                취소
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(review.id)}
+                              aria-label="후기 삭제"
+                              className="min-h-[38px] min-w-[38px] rounded-xl text-[#8C7A6B] hover:text-[#B9382C] hover:bg-[#FDF2F0] inline-flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+
+      <TelegramImportModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        onImported={(count) =>
+          flashBanner(`텔레그램 후기 ${count}건을 통합 관리함에 불러왔습니다.`)
+        }
+      />
+    </div>
+  );
+}
+
+interface KpiCardProps {
+  label: string;
+  value: string;
+  unit: string;
+  sub: string;
+  highlight?: boolean;
+  alert?: boolean;
+}
+
+function KpiCard({ label, value, unit, sub, highlight, alert }: KpiCardProps) {
+  return (
+    <div className="rounded-2xl bg-white border border-[#E5D9C8] p-4 sm:p-5 flex flex-col justify-between">
+      <p className="text-xs font-medium text-[#756254]">{label}</p>
+      <div className="my-2 flex items-baseline gap-1">
+        <span
+          className={`text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight ${
+            alert
+              ? 'text-[#C45C3E]'
+              : highlight
+                ? 'text-[#3E6B52]'
+                : 'text-[#2F241D]'
+          }`}
+        >
+          {value}
+        </span>
+        <span className="text-xs font-medium text-[#8C7A6B]">{unit}</span>
+      </div>
+      <p className="text-[11px] text-[#8C7A6B] truncate">{sub}</p>
+    </div>
+  );
+}
