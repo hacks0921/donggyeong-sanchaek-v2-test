@@ -6,7 +6,7 @@ export type ReviewTag = '맛' | '분위기' | '서비스' | '대기' | '재방�
 
 export type ReviewSentiment = 'praise' | 'improve';
 
-export type ReviewSource = 'site' | 'telegram' | 'blog' | 'map' | 'threads';
+export type ReviewSource = 'site' | 'telegram' | 'blog' | 'map' | 'threads' | 'other';
 
 export interface AnalyticsEvent {
   id: string;
@@ -57,6 +57,20 @@ export interface TelegramImportItem {
   content: string;
   sentiment?: ReviewSentiment;
   postedAt?: string;
+  sourceUrl?: string;
+}
+
+/** 사장님이 관리자 화면에서 후기 1건을 직접(간편) 등록할 때의 입력값 */
+export interface ManualReviewInput {
+  branch: BranchId;
+  source: 'telegram' | 'blog' | 'map' | 'other';
+  sentiment: ReviewSentiment;
+  /** 1~5. 별점을 모르면 null (거짓 별점을 만들지 않는다) */
+  rating: number | null;
+  authorName?: string;
+  content: string;
+  /** YYYY-MM-DD (KST 작성일) */
+  postedAt: string;
   sourceUrl?: string;
 }
 

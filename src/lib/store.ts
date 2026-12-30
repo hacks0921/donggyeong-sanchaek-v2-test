@@ -28,6 +28,7 @@ import type {
   AnalyticsEvent,
   AnalyticsEventType,
   BranchId,
+  ManualReviewInput,
   Review,
   ReviewComment,
   ReviewSource,
@@ -124,7 +125,11 @@ function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
         ? Number(rawRating)
         : null;
   const source: ReviewSource =
-    data.source === 'telegram' || data.source === 'blog' || data.source === 'map' || data.source === 'threads'
+    data.source === 'telegram' ||
+    data.source === 'blog' ||
+    data.source === 'map' ||
+    data.source === 'threads' ||
+    data.source === 'other'
       ? data.source
       : 'site';
   return {
@@ -388,6 +393,46 @@ export async function importTelegramReviews(items: TelegramImportItem[]): Promis
   return items.length;
 }
 
+const MANUAL_AUTHOR_DEFAULT: Record<ManualReviewInput['source'], string> = {
+  telegram: '텔레그램 후기',
+  blog: '블로그 후기',
+  map: '네이버 지도 방문자',
+  other: '직접 등록 후기',
+};
+
+/**
+ * 사장님 간편 등록: 붙여넣은 후기 1건을 바로 저장한다.
+ * 별점을 모르면 rating=null 로 둔다(거짓 별점 방지). 작성일은 KST 정오 기준.
+ */
+export async function addManualReview(input: ManualReviewInput): Promise<void> {
+  const postedAt = input.postedAt.trim();
+  const parsed = Date.parse(`${postedAt}T12:00:00+09:00`);
+  const rating =
+    typeof input.rating === 'number' && Number.isFinite(input.rating)
+      ? Math.min(5, Math.max(1, Math.round(input.rating)))
+      : null;
+  const authorName = (input.authorName || '').trim() || MANUAL_AUTHOR_DEFAULT[input.source];
+  const sourceUrl = (input.sourceUrl || '').trim();
+
+  const payload: Record<string, unknown> = {
+    branch: input.branch,
+    authorName: authorName.slice(0, 40),
+    rating,
+    content: input.content.trim().slice(0, 1200),
+    tags: [],
+    sentiment: input.sentiment === 'improve' ? 'improve' : 'praise',
+    source: input.source,
+    createdAt: Timestamp.fromMillis(Number.isFinite(parsed) ? parsed : Date.now()),
+    confirmed: false,
+    adminReply: null,
+    commentCount: 0,
+    postedAt,
+  };
+  if (sourceUrl) payload.sourceUrl = sourceUrl.slice(0, 500);
+
+  await addDoc(collection(db, 'reviews'), payload);
+}
+
 export async function addComment(input: {
   reviewId: string;
   authorName: string;
@@ -416,243 +461,3 @@ export function subscribeStore(listener: () => void): () => void {
     storeListeners.delete(listener);
   };
 }
-
-// ─────────────────────────────────────────────────────────────
-// Demo data (owner-only): fills 30 days of realistic traffic and a
-// handful of example reviews so the dashboard can be previewed right away.
-// ─────────────────────────────────────────────────────────────
-export async function seedDemoData(): Promise<{ events: number; reviews: number }> {
-  let eventsAdded = 0;
-  let reviewsAdded = 0;
-
-  if (eventsCache.length < 60) {
-    const now = Date.now();
-    const dayMs = 24 * 60 * 60 * 1000;
-    const writes: Array<Record<string, unknown>> = [];
-    for (let d = 29; d >= 0; d--) {
-      const tsBase = now - d * dayMs;
-      const dayStr = getKstDayString(tsBase);
-      const dow = new Date(tsBase).getDay();
-      const isWeekend = dow === 0 || dow === 6;
-      BRANCH_IDS.forEach((branch, bIdx) => {
-        const baseViews = branch === 'seokchon' ? 7 : branch === 'seongsin' ? 6 : 5;
-        const wave = ((d * 3 + bIdx * 5) % 5) + (isWeekend ? 3 : 0);
-        const viewCount = d === 0 ? Math.max(2, Math.floor((baseViews + wave) * 0.4)) : baseViews + wave;
-        const reserveCount = Math.max(1, Math.round(viewCount * (branch === 'seokchon' ? 0.28 : 0.2)));
-        const dirCount = Math.max(1, Math.round(viewCount * 0.3));
-
-        // Firestore rules require `ts == request.time` for analytics_events creates,
-        // so demo events use serverTimestamp() and carry the past date in `day`,
-        // which is what the dashboard buckets by.
-        for (let i = 0; i < viewCount; i++) {
-          writes.push({
-            branch,
-            type: 'page_view',
-            day: dayStr,
-            ts: serverTimestamp(),
-            sessionId: `demo_s_${d}_${branch}_${i % 6}`,
-          });
-        }
-        for (let i = 0; i < reserveCount; i++) {
-          writes.push({
-            branch,
-            type: 'reserve_click',
-            day: dayStr,
-            ts: serverTimestamp(),
-            sessionId: `demo_s_${d}_${branch}_${i % 6}`,
-          });
-        }
-        for (let i = 0; i < dirCount; i++) {
-          writes.push({
-            branch,
-            type: 'directions_click',
-            day: dayStr,
-            ts: serverTimestamp(),
-            sessionId: `demo_s_${d}_${branch}_${i % 6}`,
-          });
-        }
-      });
-    }
-
-    const CHUNK = 400;
-    for (let start = 0; start < writes.length; start += CHUNK) {
-      const batch = writeBatch(db);
-      for (const payload of writes.slice(start, start + CHUNK)) {
-        batch.set(doc(collection(db, 'analytics_events')), payload);
-      }
-      await batch.commit();
-    }
-    eventsAdded = writes.length;
-  }
-
-  if (reviewsCache.length === 0) {
-    const now = Date.now();
-    const hour = 60 * 60 * 1000;
-    const dayMs = 24 * hour;
-    const demoReviews: Array<Record<string, unknown>> = [
-      {
-        branch: 'seongsin',
-        authorName: '연어러버민지',
-        rating: 5,
-        content:
-          '성신여대점 창가 자리에 앉았는데 햇살이 따뜻해서 분위기 최고였어요! 생연어 아보연어동 정식 연어가 정말 두툼하고 신선해서 또 올 예정입니다. 직원분도 엄청 친절하셨어요.',
-        tags: ['맛', '분위기', '서비스', '재방문'],
-        sentiment: 'praise',
-        source: 'site',
-        createdAt: Timestamp.fromMillis(now - 3 * hour),
-        confirmed: false,
-        adminReply: null,
-        commentCount: 0,
-        demo: true,
-      },
-      {
-        branch: 'seokchon',
-        authorName: '송리단산책러',
-        rating: 5,
-        content:
-          '석촌호수 한 바퀴 돌고 들렀는데 동경팔경한상 연어가 진짜 정갈하고 맛있어요. 사케롤 정식도 신선해서 커플 데이트 코스로 완벽했습니다.',
-        tags: ['맛', '분위기', '재방문'],
-        sentiment: 'praise',
-        source: 'site',
-        createdAt: Timestamp.fromMillis(now - 9 * hour),
-        confirmed: true,
-        adminReply: {
-          text: '호수 산책 후 동경산책을 찾아주셔서 감사합니다! 다음에도 따뜻한 한 상으로 반갑게 맞이하겠습니다.',
-          repliedAt: Timestamp.fromMillis(now - 5 * hour),
-        },
-        commentCount: 1,
-        demo: true,
-      },
-      {
-        branch: 'snu',
-        authorName: '관악구혼밥왕',
-        rating: 4,
-        content:
-          '샤로수길에서 혼자 조용히 먹기 좋은 좌석이 있어서 너무 편했어요. 스키야키 나베정식 국물이 진하고 정갈한 반상 느낌이라 퇴근길에 자주 오게 됩니다.',
-        tags: ['맛', '분위기', '재방문'],
-        sentiment: 'praise',
-        source: 'site',
-        createdAt: Timestamp.fromMillis(now - 1 * dayMs),
-        confirmed: true,
-        adminReply: null,
-        commentCount: 0,
-        demo: true,
-      },
-      {
-        branch: 'seokchon',
-        authorName: '주말방문객',
-        rating: 3,
-        content:
-          '음식은 맛있고 정갈한데 토요일 점심 웨이팅이 40분 정도 있었어요. 대기 안내가 조금 더 명확하면 좋겠고, 테이블 간격이 살짝 좁게 느껴졌습니다.',
-        tags: ['맛', '대기'],
-        sentiment: 'improve',
-        source: 'telegram',
-        createdAt: Timestamp.fromMillis(now - 2 * dayMs),
-        confirmed: false,
-        adminReply: null,
-        commentCount: 0,
-        postedAt: getKstDayString(now - 2 * dayMs),
-        sourceUrl: 'https://map.naver.com/',
-        demo: true,
-      },
-      {
-        branch: 'snu',
-        authorName: '샤로수미식가',
-        rating: 2,
-        content:
-          '아보연어동 정식이 살짝 식어서 나오고 간이 평소보다 조금 짜게 느껴져서 아쉬웠어요. 저녁 피크 시간이라 그런지 서빙 속도도 다소 늦었습니다.',
-        tags: ['맛', '서비스', '대기'],
-        sentiment: 'improve',
-        source: 'telegram',
-        createdAt: Timestamp.fromMillis(now - 3 * dayMs),
-        confirmed: false,
-        adminReply: null,
-        commentCount: 0,
-        postedAt: getKstDayString(now - 3 * dayMs),
-        sourceUrl: 'https://map.naver.com/',
-        demo: true,
-      },
-      {
-        branch: 'seongsin',
-        authorName: '성북동단골',
-        rating: 5,
-        content:
-          '스키야키 나베정식 고기도 부드럽고 육수가 깊어서 겨울에 딱이에요. 친절한 응대 덕분에 부모님 모시고 갔는데 다들 만족하셨습니다.',
-        tags: ['맛', '서비스', '재방문'],
-        sentiment: 'praise',
-        source: 'site',
-        createdAt: Timestamp.fromMillis(now - 4 * dayMs),
-        confirmed: true,
-        adminReply: {
-          text: '부모님과 함께 소중한 시간 보내주셔서 정말 감사합니다. 늘 변함없는 맛과 친절함으로 보답하겠습니다.',
-          repliedAt: Timestamp.fromMillis(now - 3.5 * dayMs),
-        },
-        commentCount: 0,
-        demo: true,
-      },
-      {
-        branch: 'seongsin',
-        authorName: '공강러소연',
-        rating: 3,
-        content:
-          '사케롤 정식은 정말 맛있는데 평일 브레이크타임 직전에 가서인지 재료 소진 메뉴가 있어서 아쉬웠어요. 품절 안내가 입구에 있으면 좋을 것 같아요.',
-        tags: ['맛', '대기'],
-        sentiment: 'improve',
-        source: 'site',
-        createdAt: Timestamp.fromMillis(now - 5 * dayMs),
-        confirmed: false,
-        adminReply: null,
-        commentCount: 0,
-        demo: true,
-      },
-      {
-        branch: 'snu',
-        authorName: '따뜻한한끼',
-        rating: 5,
-        content:
-          '두툼한 아보연어동 정식이랑 동경팔경한상 연어 둘 다 시켜 나눠 먹었는데 양도 넉넉하고 깔끔한 일본 가정식 느낌 그대로라 재방문 의사 100%입니다.',
-        tags: ['맛', '분위기', '재방문'],
-        sentiment: 'praise',
-        source: 'telegram',
-        createdAt: Timestamp.fromMillis(now - 6 * dayMs),
-        confirmed: true,
-        adminReply: null,
-        commentCount: 0,
-        postedAt: getKstDayString(now - 6 * dayMs),
-        sourceUrl: 'https://map.naver.com/',
-        demo: true,
-      },
-    ];
-
-    const batch = writeBatch(db);
-    const reviewRefs = demoReviews.map((payload) => {
-      const ref = doc(collection(db, 'reviews'));
-      batch.set(ref, payload);
-      return ref.id;
-    });
-    await batch.commit();
-    reviewsAdded = demoReviews.length;
-
-    // A couple of demo comments on the first two reviews
-    const c1 = writeBatch(db);
-    c1.set(doc(collection(db, 'comments')), {
-      reviewId: reviewRefs[0],
-      authorName: '성신동주민',
-      text: '저도 여기 아보연어동 정식 진짜 좋아해요! 평일 오후 1시쯤 가면 창가 자리 잘 나오더라구요.',
-      isAdmin: false,
-      createdAt: Timestamp.fromMillis(now - 2 * hour),
-    });
-    c1.set(doc(collection(db, 'comments')), {
-      reviewId: reviewRefs[1],
-      authorName: '잠실직장인',
-      text: '동경팔경한상 메모해둡니다! 주말에 꼭 가봐야겠어요.',
-      isAdmin: false,
-      createdAt: Timestamp.fromMillis(now - 4 * hour),
-    });
-    await c1.commit();
-
-  }
-
-  return { events: eventsAdded, reviews: reviewsAdded };
-}
-

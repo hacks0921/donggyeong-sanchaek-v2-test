@@ -6,14 +6,15 @@ import {
   ExternalLink,
   LogOut,
   MessageCircle,
+  Plus,
   Send,
   ShieldAlert,
   Star,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import {
   Bar,
+  BarChart,
   CartesianGrid,
   ComposedChart,
   Legend,
@@ -38,7 +39,6 @@ import {
   getComments,
   getReviews,
   OWNER_EMAIL,
-  seedDemoData,
   setReviewAdminReply,
   signInWithGoogle,
   signOutAdmin,
@@ -64,7 +64,6 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
-  const [seedBusy, setSeedBusy] = useState(false);
 
   // Store state (real-time via subscribeStore)
   const [events, setEvents] = useState<AnalyticsEvent[]>(() => getAnalyticsEvents());
@@ -136,25 +135,6 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       // ignore
     }
     setAuthNotice('');
-  };
-
-  const handleSeedDemo = async () => {
-    if (seedBusy) return;
-    setSeedBusy(true);
-    try {
-      const res = await seedDemoData();
-      if (res.events === 0 && res.reviews === 0) {
-        flashBanner('이미 예시 데이터가 들어 있습니다.');
-      } else {
-        flashBanner(
-          `예시 데이터를 넣었습니다. (유입·클릭 ${res.events}건, 예시 후기 ${res.reviews}건)`
-        );
-      }
-    } catch (err) {
-      flashBanner('예시 데이터 입력에 실패했습니다: ' + ((err as Error)?.message || ''));
-    } finally {
-      setSeedBusy(false);
-    }
   };
 
   // Analytics calculations
@@ -286,6 +266,63 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       };
     });
   }, [events, reviews, rangeDaysSet]);
+
+  // 12월 실제 후기 일별 추이 (Firestore의 실제 후기 48건: postedAt 날짜 기준, 지점별 일별 건수)
+  const reviewTrend = useMemo(() => {
+    const dayMap = new Map<
+      string,
+      { day: string; seongsin: number; snu: number; seokchon: number; total: number }
+    >();
+    const dayOf = (r: Review): string => {
+      if (r.postedAt && /^\d{4}-\d{2}-\d{2}/.test(r.postedAt)) return r.postedAt.slice(0, 10);
+      return getKstDayString(r.createdAt || Date.now());
+    };
+    for (const r of reviews) {
+      if (r.demo) continue;
+      const day = dayOf(r);
+      let bucket = dayMap.get(day);
+      if (!bucket) {
+        bucket = { day, seongsin: 0, snu: 0, seokchon: 0, total: 0 };
+        dayMap.set(day, bucket);
+      }
+      bucket[r.branch] += 1;
+      bucket.total += 1;
+    }
+    const knownDays = Array.from(dayMap.keys()).sort();
+    if (knownDays.length === 0) {
+      return {
+        data: [],
+        startDay: '',
+        endDay: '',
+        total: 0,
+        byBranch: { seongsin: 0, snu: 0, seokchon: 0 },
+      };
+    }
+    const [sy, sm, sd] = knownDays[0].split('-').map(Number);
+    const [ey, em, ed] = knownDays[knownDays.length - 1].split('-').map(Number);
+    const startUtc = Date.UTC(sy, sm - 1, sd);
+    const endUtc = Date.UTC(ey, em - 1, ed);
+    const data: Array<{ day: string; seongsin: number; snu: number; seokchon: number; total: number }> = [];
+    for (let t = startUtc; t <= endUtc; t += 24 * 60 * 60 * 1000) {
+      const day = new Date(t).toISOString().slice(0, 10);
+      data.push(dayMap.get(day) ?? { day, seongsin: 0, snu: 0, seokchon: 0, total: 0 });
+    }
+    const byBranch = { seongsin: 0, snu: 0, seokchon: 0 };
+    let total = 0;
+    for (const d of data) {
+      total += d.total;
+      byBranch.seongsin += d.seongsin;
+      byBranch.snu += d.snu;
+      byBranch.seokchon += d.seokchon;
+    }
+    return {
+      data,
+      startDay: knownDays[0],
+      endDay: knownDays[knownDays.length - 1],
+      total,
+      byBranch,
+    };
+  }, [reviews]);
 
   // Keyword trends
   const { praiseTop8, improveTop8 } = useMemo(
@@ -433,42 +470,35 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     <div className="min-h-screen bg-[#FAF6F0] text-[#2F241D]">
       {/* Dashboard Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5D9C8]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <span className="font-serif-display text-lg font-bold text-[#2F241D] whitespace-nowrap shrink-0">
               동경산책
             </span>
-            <span className="text-[#D4C5B3]" aria-hidden="true">/</span>
-            <span className="text-sm font-medium text-[#756254] truncate">
+            <span className="hidden md:inline text-[#D4C5B3] shrink-0" aria-hidden="true">
+              /
+            </span>
+            <span className="hidden md:inline text-sm font-medium text-[#756254] truncate">
               사장님 운영 대시보드
             </span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={handleSeedDemo}
-              disabled={seedBusy}
-              title="30일치 예시 유입·클릭 데이터와 예시 후기를 넣습니다 (테스트용)"
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 cursor-pointer"
-            >
-              <span>{seedBusy ? '넣는 중…' : '예시 데이터'}</span>
-            </button>
-
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#C45C3E] hover:bg-[#A5482D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              className="min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#C45C3E] hover:bg-[#A5482D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">텔레그램 후기 불러오기</span>
-              <span className="sm:hidden">텔레그램 불러오기</span>
+              <Plus className="w-4 h-4" />
+              <span>후기 등록</span>
             </button>
 
             <button
               type="button"
               onClick={onNavigateGuest}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              aria-label="손님 화면"
+              title="손님 화면"
+              className="min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EFE7DB] border border-[#E5D9C8] text-xs font-medium text-[#5C4033] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">손님 화면</span>
@@ -479,7 +509,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               onClick={handleSignOut}
               aria-label="로그아웃"
               title={`${signedInEmail} 로그아웃`}
-              className="min-h-[40px] min-w-[40px] rounded-xl text-[#756254] hover:bg-[#FAF6F0] hover:text-[#2F241D] inline-flex items-center justify-center cursor-pointer"
+              className="min-h-[40px] min-w-[40px] rounded-xl text-[#756254] hover:bg-[#FAF6F0] hover:text-[#2F241D] inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -526,7 +556,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               label="전체 평균 별점"
               value={kpis.ratedCount > 0 ? kpis.avgRating.toFixed(2) : '—'}
               unit="/ 5.0"
-              sub={`별점 있는 후기 ${kpis.ratedCount}건 · 전체 ${reviews.length}건`}
+              sub={`별점 후기 ${kpis.ratedCount}건 / 전체 ${reviews.length}건`}
             />
             <KpiCard
               label="미확인 후기"
@@ -554,6 +584,9 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               </h2>
               <p className="text-xs text-[#756254] mt-0.5">
                 막대: 지점별 페이지 유입(page_view) · 선: 예약 클릭(reserve_click) 및 길찾기 클릭(directions_click)
+                <span className="block text-[11px] text-[#8C7A6B] mt-0.5">
+                  방문 유입·클릭은 사이트 오픈(2026-12-30)부터 수집됩니다. 12월 한 달 후기 건수는 아래 ‘12월 실제 후기 추이’ 차트를 보세요.
+                </span>
               </p>
             </div>
 
@@ -745,6 +778,104 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* 2-2. 12월 실제 후기 추이 (지점별 일별 건수) */}
+        <section
+          className="rounded-3xl bg-white border border-[#E5D9C8] p-5 sm:p-7"
+          aria-label="12월 실제 후기 추이"
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-lg font-semibold text-[#2F241D]">12월 실제 후기 추이</h2>
+              <p className="text-xs text-[#756254] mt-0.5 tabular-nums">
+                {reviewTrend.data.length > 0
+                  ? `${reviewTrend.startDay} ~ ${reviewTrend.endDay} · 실제 등록 후기 ${reviewTrend.total}건 (지점별 일별 건수)`
+                  : '아직 등록된 실제 후기가 없습니다.'}
+              </p>
+            </div>
+            {reviewTrend.data.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF6F0] border border-[#E5D9C8] px-2.5 py-1 text-[#5C4033] tabular-nums whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#D9B99B]" aria-hidden="true" />
+                  성신여대 {reviewTrend.byBranch.seongsin}건
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF6F0] border border-[#E5D9C8] px-2.5 py-1 text-[#5C4033] tabular-nums whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#B68B66]" aria-hidden="true" />
+                  서울대입구 {reviewTrend.byBranch.snu}건
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF6F0] border border-[#E5D9C8] px-2.5 py-1 text-[#5C4033] tabular-nums whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#855E42]" aria-hidden="true" />
+                  석촌호수 {reviewTrend.byBranch.seokchon}건
+                </span>
+              </div>
+            )}
+          </div>
+
+          {reviewTrend.data.length === 0 ? (
+            <p className="text-xs text-[#8C7A6B] py-10 text-center">
+              표시할 실제 후기가 없습니다.
+            </p>
+          ) : (
+            <div className="h-[260px] sm:h-[300px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={reviewTrend.data}
+                  margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EFE7DB" vertical={false} />
+                  <XAxis
+                    dataKey="day"
+                    tickFormatter={(value) => formatShortDay(String(value))}
+                    tick={{ fontSize: 10, fill: '#756254' }}
+                    axisLine={{ stroke: '#E5D9C8' }}
+                    tickLine={false}
+                    interval="preserveStartEnd"
+                    minTickGap={18}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: '#756254' }}
+                    axisLine={false}
+                    tickLine={false}
+                    allowDecimals={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FAF6F0',
+                      border: '1px solid #E5D9C8',
+                      borderRadius: '12px',
+                      fontSize: '12px',
+                      color: '#2F241D',
+                    }}
+                    labelFormatter={(label) => `${String(label)} 후기`}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
+                  <Bar
+                    dataKey="seongsin"
+                    name="성신여대점"
+                    stackId="reviews"
+                    fill="#D9B99B"
+                    maxBarSize={22}
+                  />
+                  <Bar
+                    dataKey="snu"
+                    name="서울대입구점"
+                    stackId="reviews"
+                    fill="#B68B66"
+                    maxBarSize={22}
+                  />
+                  <Bar
+                    dataKey="seokchon"
+                    name="석촌호수점"
+                    stackId="reviews"
+                    fill="#855E42"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={22}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </section>
 
         {/* 3. Review Keyword Trends (Praise TOP 8 & Improve TOP 8) */}
@@ -990,7 +1121,9 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                                   ? '네이버 지도 후기'
                                   : review.source === 'threads'
                                     ? '스레드 후기'
-                                    : '웹사이트 후기'}
+                                    : review.source === 'other'
+                                      ? '기타 등록'
+                                      : '웹사이트 후기'}
                           </span>
                           {typeof review.rating === 'number' && (
                             <>
@@ -1259,9 +1392,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       <TelegramImportModal
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
-        onImported={(count) =>
-          flashBanner(`텔레그램 후기 ${count}건을 통합 관리함에 불러왔습니다.`)
-        }
+        onImported={(message) => flashBanner(message)}
       />
     </div>
   );
@@ -1294,7 +1425,12 @@ function KpiCard({ label, value, unit, sub, highlight, alert }: KpiCardProps) {
         </span>
         <span className="text-xs font-medium text-[#8C7A6B]">{unit}</span>
       </div>
-      <p className="text-[11px] text-[#8C7A6B] truncate">{sub}</p>
+      <p
+        className="text-[11px] leading-snug break-keep text-[#8C7A6B]"
+        title={sub}
+      >
+        {sub}
+      </p>
     </div>
   );
 }
