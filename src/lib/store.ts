@@ -429,12 +429,15 @@ export async function seedDemoData(): Promise<{ events: number; reviews: number 
         const reserveCount = Math.max(1, Math.round(viewCount * (branch === 'seokchon' ? 0.28 : 0.2)));
         const dirCount = Math.max(1, Math.round(viewCount * 0.3));
 
+        // Firestore rules require `ts == request.time` for analytics_events creates,
+        // so demo events use serverTimestamp() and carry the past date in `day`,
+        // which is what the dashboard buckets by.
         for (let i = 0; i < viewCount; i++) {
           writes.push({
             branch,
             type: 'page_view',
             day: dayStr,
-            ts: Timestamp.fromMillis(tsBase - i * 180000),
+            ts: serverTimestamp(),
             sessionId: `demo_s_${d}_${branch}_${i % 6}`,
           });
         }
@@ -443,7 +446,7 @@ export async function seedDemoData(): Promise<{ events: number; reviews: number 
             branch,
             type: 'reserve_click',
             day: dayStr,
-            ts: Timestamp.fromMillis(tsBase - i * 210000),
+            ts: serverTimestamp(),
             sessionId: `demo_s_${d}_${branch}_${i % 6}`,
           });
         }
@@ -452,7 +455,7 @@ export async function seedDemoData(): Promise<{ events: number; reviews: number 
             branch,
             type: 'directions_click',
             day: dayStr,
-            ts: Timestamp.fromMillis(tsBase - i * 240000),
+            ts: serverTimestamp(),
             sessionId: `demo_s_${d}_${branch}_${i % 6}`,
           });
         }
