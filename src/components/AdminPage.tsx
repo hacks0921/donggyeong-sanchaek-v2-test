@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -173,18 +173,24 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
   }, [authUser, inviteToken]);
 
   // 공동 관리자가 영구 관리자에 의해 해제되면(admins/{uid} 삭제) 즉시 대시보드에서 내보낸다.
+  // 초대 수락 직후의 오래된 첫 스냅샷(문서 없음)은 무시하고, 한 번이라도 존재를 확인한 뒤 사라졌을 때만 잠근다.
+  const sawAdminDocRef = useRef(false);
   useEffect(() => {
     if (!access || !access.isAdmin || access.isOwner) return;
     const uid = access.uid;
+    sawAdminDocRef.current = false;
     return watchAdminDoc(uid, (exists) => {
-      if (!exists) {
-        clearAdminEvents();
-        setAccess((prev) => (prev ? { ...prev, isAdmin: false } : prev));
-        setInviteNotice({
-          kind: 'error',
-          text: '관리자 권한이 해제되었습니다. 영구 관리자에게 문의해 주세요.',
-        });
+      if (exists) {
+        sawAdminDocRef.current = true;
+        return;
       }
+      if (!sawAdminDocRef.current) return;
+      clearAdminEvents();
+      setAccess((prev) => (prev ? { ...prev, isAdmin: false } : prev));
+      setInviteNotice({
+        kind: 'error',
+        text: '관리자 권한이 해제되었습니다. 영구 관리자에게 문의해 주세요.',
+      });
     });
   }, [access]);
 
