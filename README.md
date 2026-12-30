@@ -15,7 +15,7 @@ Google AI Studio Build로 생성한 React + Vite + TypeScript + Tailwind 앱에 
 
 - AI Studio 앱: https://aistudio.google.com/apps/ce2d5845-7f44-4e84-bab8-b057bd7ed531
 - Firebase 프로젝트: `dongyeong-test-spark` (Spark · 무료 · 결제 계정 미연결)
-- 관리자 계정: `hacks0921@gmail.com` (Firebase Auth Google 로그인 + Firestore 보안 규칙의 이메일 화이트리스트)
+- 관리자 계정: 영구 관리자 `hacks0921@gmail.com` (항상 로그인·모든 권한) + **1회용 초대 링크로 등록된 공동 관리자**(`admins/{uid}`)
 
 ## 기능
 
@@ -49,6 +49,13 @@ Google AI Studio Build로 생성한 React + Vite + TypeScript + Tailwind 앱에 
 | `reviews/{id}` | 누구나 | 손님: 검증된 `source:'site'` 새 문서만 생성 / 수정·삭제·답글·확인완료는 관리자만 |
 | `comments/{id}` | 누구나 | 손님: `isAdmin:false` 새 문서만 생성 / 수정·삭제는 관리자만 |
 | `analytics_events/{id}` | 관리자만 | 누구나 생성만 (`branch`·`type`·`day`·`ts==request.time` 검증), 수정·삭제 관리자만 |
+| `admins/{uid}` | 본인·관리자(get) / 목록은 영구 관리자만 | 영구 관리자만 생성·수정·삭제. 초대 수락자는 본인 문서를 ‘미사용 토큰 소모’와 같은 트랜잭션에서 최초 1회만 생성 |
+| `admin_invites/{token}` | 단건 get: 정확한 토큰을 아는 로그인 사용자 / 목록: 영구 관리자만 | 영구 관리자만 생성·폐기. 초대 수락자는 `used:false→true` 1회 소모만(+ 같은 트랜잭션에서 `admins/{uid}` 생성 확인) |
+
+### 1회용 사장님 초대 링크
+- 영구 관리자 대시보드 하단 「초대 링크 · 공동 관리자」에서 `새 초대 링크 만들기` → `/admin/?invite={token}` (24자 무작위, 1회용)
+- 받은 사람이 링크로 들어가 Google 로그인 → 클라이언트가 트랜잭션으로 `admins/{uid}` 생성 + `admin_invites/{token}` 소모 → 즉시 대시보드 진입
+- 이미 사용된/없는 토큰은 친절한 오류 안내. 영구 관리자는 `해제`로 공동 관리자를 즉시 내보낼 수 있음(해당 화면도 실시간으로 잠김)
 
 문서 필드:
 - `reviews`: `branch('seongsin'|'snu'|'seokchon')`, `authorName`, `rating(1~5)`, `content`, `tags[]`, `sentiment('praise'|'improve')`,

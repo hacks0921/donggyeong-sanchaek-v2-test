@@ -9,14 +9,18 @@ import {
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
+  getDoc,
   getFirestore,
   getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
   where,
@@ -241,12 +245,13 @@ export interface AdminUser {
   email: string | null;
 }
 
+export function isOwnerEmail(email: string | null | undefined): boolean {
+  return (email || '').toLowerCase() === OWNER_EMAIL.toLowerCase();
+}
+
 export function subscribeAuth(cb: (user: AdminUser | null) => void): () => void {
   return onAuthStateChanged(auth, (user) => {
-    if (user && (user.email || '').toLowerCase() === OWNER_EMAIL.toLowerCase()) {
-      startStore();
-      startEventsListener();
-    } else if (!user) {
+    if (!user) {
       stopEventsListener();
     }
     cb(user ? { uid: user.uid, email: user.email } : null);
@@ -255,11 +260,271 @@ export function subscribeAuth(cb: (user: AdminUser | null) => void): () => void 
 
 export async function signInWithGoogle(): Promise<void> {
   const provider = new GoogleAuthProvider();
+  await provider.setCustomParameters({ prompt: 'select_account' });
   await signInWithPopup(auth, provider);
 }
 
 export async function signOutAdmin(): Promise<void> {
   await signOut(auth);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Admin access: permanent owner (hacks0921@gmail.com) or invited co-admin (admins/{uid})
+// ─────────────────────────────────────────────────────────────
+export interface AdminAccess extends AdminUser {
+  isOwner: boolean;
+  isAdmin: boolean;
+}
+
+/** 로그인 계정이 관리자인지 확인한다. 관리자면 실시간 이벤트(analytics_events) 리스너를 켠다. */
+export async function resolveAdminAccess(user: AdminUser): Promise<AdminAccess> {
+  if (isOwnerEmail(user.email)) {
+    startStore();
+    startEventsListener();
+    return { ...user, isOwner: true, isAdmin: true };
+  }
+  let isAdmin = false;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    isAdmin = snap.exists();
+  } catch (err) {
+    console.warn('admin access check failed:', err);
+    isAdmin = false;
+  }
+  if (isAdmin) {
+    startStore();
+    startEventsListener();
+  } else {
+    stopEventsListener();
+  }
+  return { ...user, isOwner: false, isAdmin };
+}
+
+/** 영구 관리자가 공동 관리자를 해제(admins/{uid} 삭제)하면 즉시 알려준다. */
+export function watchAdminDoc(uid: string, cb: (exists: boolean) => void): () => void {
+  return onSnapshot(
+    doc(db, 'admins', uid),
+    (snap) => cb(snap.exists()),
+    (err) => console.warn('admin doc watch error:', err.message)
+  );
+}
+
+/** 관리자 권한이 해제됐을 때 분석 이벤트 캐시를 비우고 리스너를 끈다. */
+export function clearAdminEvents(): void {
+  stopEventsListener();
+  notifyStore();
+}
+
+// ─────────────────────────────────────────────────────────────
+// 1회용 사장님 초대 링크 (admin_invites/{token})
+// ─────────────────────────────────────────────────────────────
+export interface AdminInvite {
+  token: string;
+  createdAt: number;
+  createdBy: string;
+  used: boolean;
+  usedByUid: string | null;
+  usedByEmail: string | null;
+  usedAt: number | null;
+  label: string;
+}
+
+export interface CoAdmin {
+  uid: string;
+  email: string;
+  createdAt: number;
+  inviteToken: string | null;
+}
+
+export type InviteAcceptStatus =
+  | 'accepted'
+  | 'invalid'
+  | 'used'
+  | 'already-admin'
+  | 'error';
+
+export interface InviteAcceptResult {
+  status: InviteAcceptStatus;
+  message?: string;
+}
+
+const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** 주소창의 ?invite={token} 값을 꺼낸다 (형식이 맞지 않으면 빈 문자열). */
+export function getInviteTokenFromUrl(): string {
+  try {
+    const token = (new URLSearchParams(window.location.search).get('invite') || '').trim();
+    return INVITE_TOKEN_RE.test(token) ? token : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 주소창에서 invite 쿼리만 지운다 (초대 수락 후 새로고침해도 깨끗하게). */
+export function clearInviteFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('invite')) return;
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  } catch {
+    // ignore
+  }
+}
+
+function generateInviteToken(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  let bin = '';
+  bytes.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** 1회용 초대 링크 전체 주소 (/admin/?invite={token}) */
+export function buildInviteUrl(token: string): string {
+  const base = import.meta.env.BASE_URL || '/';
+  return `${window.location.origin}${base}admin/?invite=${token}`;
+}
+
+function mapInviteDoc(id: string, data: Record<string, unknown>): AdminInvite {
+  return {
+    token: id,
+    createdAt: toMillis(data.createdAt),
+    createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
+    used: data.used === true,
+    usedByUid: typeof data.usedByUid === 'string' ? data.usedByUid : null,
+    usedByEmail: typeof data.usedByEmail === 'string' ? data.usedByEmail : null,
+    usedAt: data.usedAt != null ? toMillis(data.usedAt) : null,
+    label: typeof data.label === 'string' && data.label ? data.label : '사장님 초대',
+  };
+}
+
+/**
+ * 초대 수락: 한 트랜잭션에서
+ *   1) admin_invites/{token} 이 아직 미사용(used=false)인지 확인 → used=true, usedByUid/Email/At 기록
+ *   2) admins/{uid} 문서 생성
+ * 규칙도 두 쓰기가 같은 트랜잭션일 때만 허용한다(get/getAfter 검증).
+ */
+export async function acceptAdminInvite(token: string): Promise<InviteAcceptResult> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    return { status: 'error', message: 'Google 로그인 후 다시 시도해 주세요.' };
+  }
+  if (isOwnerEmail(user.email)) return { status: 'already-admin' };
+  if (!INVITE_TOKEN_RE.test(token)) return { status: 'invalid' };
+
+  const inviteRef = doc(db, 'admin_invites', token);
+  const adminRef = doc(db, 'admins', user.uid);
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      // 트랜잭션에서는 모든 읽기가 쓰기보다 먼저여야 한다.
+      const inviteSnap = await tx.get(inviteRef);
+      const adminSnap = await tx.get(adminRef);
+      if (adminSnap.exists()) {
+        return { status: 'already-admin' } as InviteAcceptResult;
+      }
+      if (!inviteSnap.exists()) {
+        return { status: 'invalid' } as InviteAcceptResult;
+      }
+      const data = inviteSnap.data() as Record<string, unknown>;
+      if (data.used === true) {
+        return { status: 'used' } as InviteAcceptResult;
+      }
+      tx.set(adminRef, {
+        email: user.email,
+        createdAt: serverTimestamp(),
+        inviteToken: token,
+      });
+      tx.update(inviteRef, {
+        used: true,
+        usedByUid: user.uid,
+        usedByEmail: user.email,
+        usedAt: serverTimestamp(),
+      });
+      return { status: 'accepted' } as InviteAcceptResult;
+    });
+    if (result.status === 'accepted') {
+      startStore();
+      startEventsListener();
+    }
+    return result;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      return {
+        status: 'error',
+        message: '초대 링크를 사용할 수 없습니다. 이미 사용되었거나 권한이 없는 링크입니다.',
+      };
+    }
+    return {
+      status: 'error',
+      message: '초대 링크 확인 중 오류가 발생했습니다: ' + ((err as Error)?.message || code),
+    };
+  }
+}
+
+/** 영구 관리자 전용: 새 1회용 초대 링크 생성 */
+export async function createAdminInvite(label = '사장님 초대'): Promise<AdminInvite> {
+  const user = auth.currentUser;
+  if (!user || !isOwnerEmail(user.email)) {
+    throw new Error('영구 관리자만 초대 링크를 만들 수 있습니다.');
+  }
+  const token = generateInviteToken();
+  await setDoc(doc(db, 'admin_invites', token), {
+    createdAt: serverTimestamp(),
+    createdBy: user.email,
+    used: false,
+    usedByUid: null,
+    usedByEmail: null,
+    usedAt: null,
+    label,
+  });
+  return {
+    token,
+    createdAt: Date.now(),
+    createdBy: user.email || '',
+    used: false,
+    usedByUid: null,
+    usedByEmail: null,
+    usedAt: null,
+    label,
+  };
+}
+
+/** 영구 관리자 전용: 초대 링크 목록 (최신순) */
+export async function listAdminInvites(): Promise<AdminInvite[]> {
+  const snap = await getDocs(
+    query(collection(db, 'admin_invites'), orderBy('createdAt', 'desc'), limit(100))
+  );
+  return snap.docs.map((d) => mapInviteDoc(d.id, d.data() as Record<string, unknown>));
+}
+
+/** 영구 관리자 전용: 초대 링크 폐기 */
+export async function revokeAdminInvite(token: string): Promise<void> {
+  await deleteDoc(doc(db, 'admin_invites', token));
+}
+
+/** 영구 관리자 전용: 등록된 공동 관리자 목록 */
+export async function listCoAdmins(): Promise<CoAdmin[]> {
+  const snap = await getDocs(
+    query(collection(db, 'admins'), orderBy('createdAt', 'desc'), limit(100))
+  );
+  return snap.docs.map((d) => {
+    const data = d.data() as Record<string, unknown>;
+    return {
+      uid: d.id,
+      email: typeof data.email === 'string' ? data.email : '',
+      createdAt: toMillis(data.createdAt),
+      inviteToken: typeof data.inviteToken === 'string' ? data.inviteToken : null,
+    };
+  });
+}
+
+/** 영구 관리자 전용: 공동 관리자 해제 */
+export async function removeCoAdmin(uid: string): Promise<void> {
+  await deleteDoc(doc(db, 'admins', uid));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -453,9 +718,6 @@ export async function addComment(input: {
 // ─────────────────────────────────────────────────────────────
 export function subscribeStore(listener: () => void): () => void {
   startStore();
-  if (auth.currentUser && (auth.currentUser.email || '').toLowerCase() === OWNER_EMAIL.toLowerCase()) {
-    startEventsListener();
-  }
   storeListeners.add(listener);
   return () => {
     storeListeners.delete(listener);

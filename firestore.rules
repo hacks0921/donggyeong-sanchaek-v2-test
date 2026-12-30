@@ -2,11 +2,20 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ── 관리자: 지정된 구글 계정만 ────────────────────────────────
-    function isAdmin() {
+    // ── 관리자 체계 ────────────────────────────────────────────────
+    // 영구 소유자(슈퍼관리자): hacks0921@gmail.com — 항상 모든 관리자 권한
+    function isOwner() {
       return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in ['hacks0921@gmail.com'];
+        && request.auth.token.email == 'hacks0921@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // 관리자: 영구 소유자 또는 1회용 초대 링크로 등록된 공동 관리자(admins/{uid} 문서 존재)
+    function isAdmin() {
+      return isOwner()
+        || (request.auth != null
+            && request.auth.token.email_verified == true
+            && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function validBranch(b) {
@@ -15,6 +24,74 @@ service cloud.firestore {
 
     function validText(v, maxLen) {
       return v is string && v.size() >= 1 && v.size() <= maxLen;
+    }
+
+    // ── 공동 관리자 명단 (admins/{uid}) ─────────────────────────────
+    // 영구 소유자만 쓰기/삭제/목록. 초대 수락자는 '본인 uid' 문서를
+    // '미사용 초대 토큰 소모 + admins 문서 생성'이 같은 트랜잭션일 때만 최초 1회 생성 가능.
+    match /admins/{uid} {
+      allow get: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isOwner();
+
+      allow create: if isOwner() || (
+        request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.resource.data.keys().hasOnly(['email', 'createdAt', 'inviteToken'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.inviteToken is string
+        && request.resource.data.inviteToken.size() >= 16
+        && exists(/databases/$(database)/documents/admin_invites/$(request.resource.data.inviteToken))
+        // 초대 토큰: 쓰기 전에는 미사용(used=false), 이 트랜잭션 뒤에는 사용됨(used=true) + 본인 uid
+        && get(/databases/$(database)/documents/admin_invites/$(request.resource.data.inviteToken)).data.used == false
+        && getAfter(/databases/$(database)/documents/admin_invites/$(request.resource.data.inviteToken)).data.used == true
+        && getAfter(/databases/$(database)/documents/admin_invites/$(request.resource.data.inviteToken)).data.usedByUid == request.auth.uid
+      );
+
+      allow update: if isOwner();
+      allow delete: if isOwner();
+    }
+
+    // ── 1회용 사장님 초대 링크 (admin_invites/{token}) ────────────────
+    // token = 문서 ID (무작위 24자). 목록 조회는 영구 소유자만.
+    // 단건 get은 정확한 토큰을 아는 '로그인한' 사용자만(수락 전 상태 확인용).
+    // 쓰기는 영구 소유자(생성/폐기) 또는 초대 수락자의 1회 used:false→true 소모만.
+    match /admin_invites/{token} {
+      allow list: if isOwner();
+      allow get: if isOwner()
+        || (request.auth != null && request.auth.token.email_verified == true);
+
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly([
+          'createdAt', 'createdBy', 'used', 'usedByUid', 'usedByEmail', 'usedAt', 'label'
+        ])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.token.email
+        && request.resource.data.used == false
+        && request.resource.data.usedByUid == null
+        && request.resource.data.usedByEmail == null
+        && request.resource.data.usedAt == null
+        && validText(request.resource.data.label, 60);
+
+      allow update: if isOwner() || (
+        request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && resource.data.used == false
+        && request.resource.data.used == true
+        && request.resource.data.usedByUid == request.auth.uid
+        && request.resource.data.usedByEmail == request.auth.token.email
+        && request.resource.data.usedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'used', 'usedByUid', 'usedByEmail', 'usedAt'
+        ])
+        // 같은 트랜잭션에서 본인 admins/{uid} 문서가 이 토큰으로 생성되었을 때만
+        && getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteToken == token
+      );
+
+      allow delete: if isOwner();
     }
 
     // ── 후기 (사이트 직접 작성 + 텔레그램 후기 임포트) ──────────────

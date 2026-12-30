@@ -34,18 +34,25 @@ import {
 } from '../lib/date';
 import { computeKeywordTrends } from '../lib/keywords';
 import {
+  acceptAdminInvite,
   addComment,
+  clearAdminEvents,
+  clearInviteFromUrl,
   deleteReview,
   getAnalyticsEvents,
   getComments,
+  getInviteTokenFromUrl,
   getReviews,
-  OWNER_EMAIL,
+  resolveAdminAccess,
   setReviewAdminReply,
   signInWithGoogle,
   signOutAdmin,
   subscribeAuth,
   subscribeStore,
   toggleReviewConfirmed,
+  watchAdminDoc,
+  type AdminAccess,
+  type AdminUser,
 } from '../lib/store';
 import type {
   AnalyticsEvent,
@@ -54,6 +61,7 @@ import type {
   ReviewComment,
   ReviewSentiment,
 } from '../types';
+import { InviteManager } from './InviteManager';
 import { TelegramImportModal } from './TelegramImportModal';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
@@ -69,8 +77,12 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     onNavigateGuest();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  const [inviteToken] = useState<string>(() => getInviteTokenFromUrl());
+  const [authUser, setAuthUser] = useState<AdminUser | null>(null);
+  const [access, setAccess] = useState<AdminAccess | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
-  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [inviteChecking, setInviteChecking] = useState(false);
+  const [inviteNotice, setInviteNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [authNotice, setAuthNotice] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -100,10 +112,81 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
 
   useEffect(() => {
     return subscribeAuth((user) => {
-      setSignedInEmail(user?.email ?? null);
-      setAuthResolved(true);
+      setAuthUser(user);
+      if (!user) {
+        setAccess(null);
+        setAuthResolved(true);
+      }
     });
   }, []);
+
+  // 로그인 계정 확인 → 관리자(영구 소유자 / 공동 관리자) 여부 판정.
+  // ?invite={token} 링크로 들어온 비관리자 계정은 로그인 직후 자동으로 1회용 초대를 수락한다.
+  useEffect(() => {
+    if (!authUser) return;
+    let cancelled = false;
+    (async () => {
+      setAccess(null);
+      let resolved = await resolveAdminAccess(authUser);
+      if (cancelled) return;
+      if (!resolved.isAdmin && inviteToken) {
+        setInviteChecking(true);
+        const res = await acceptAdminInvite(inviteToken);
+        if (cancelled) return;
+        setInviteChecking(false);
+        if (res.status === 'accepted' || res.status === 'already-admin') {
+          resolved = { ...resolved, isAdmin: true };
+          if (res.status === 'accepted') {
+            setInviteNotice({
+              kind: 'success',
+              text: '사장님 초대가 완료되었습니다. 공동 관리자로 등록되었습니다.',
+            });
+            window.setTimeout(() => {
+              setInviteNotice((prev) => (prev?.kind === 'success' ? null : prev));
+            }, 9000);
+          }
+          clearInviteFromUrl();
+        } else if (res.status === 'used') {
+          setInviteNotice({
+            kind: 'error',
+            text: '이미 사용된 초대 링크입니다. 영구 관리자에게 새 초대 링크를 요청해 주세요.',
+          });
+        } else if (res.status === 'invalid') {
+          setInviteNotice({
+            kind: 'error',
+            text: '유효하지 않은 초대 링크입니다. 링크 주소가 정확한지 확인해 주세요.',
+          });
+        } else {
+          setInviteNotice({
+            kind: 'error',
+            text: res.message || '초대 링크 확인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
+          });
+        }
+      }
+      if (cancelled) return;
+      setAccess(resolved);
+      setAuthResolved(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, inviteToken]);
+
+  // 공동 관리자가 영구 관리자에 의해 해제되면(admins/{uid} 삭제) 즉시 대시보드에서 내보낸다.
+  useEffect(() => {
+    if (!access || !access.isAdmin || access.isOwner) return;
+    const uid = access.uid;
+    return watchAdminDoc(uid, (exists) => {
+      if (!exists) {
+        clearAdminEvents();
+        setAccess((prev) => (prev ? { ...prev, isAdmin: false } : prev));
+        setInviteNotice({
+          kind: 'error',
+          text: '관리자 권한이 해제되었습니다. 영구 관리자에게 문의해 주세요.',
+        });
+      }
+    });
+  }, [access]);
 
   useEffect(() => {
     return subscribeStore(() => {
@@ -113,9 +196,9 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     });
   }, []);
 
-  const isAuthorizedOwner =
-    signedInEmail !== null &&
-    signedInEmail.toLowerCase() === OWNER_EMAIL.toLowerCase();
+  const signedInEmail = authUser?.email ?? null;
+  const isAuthorizedAdmin = access?.isAdmin === true;
+  const isOwner = access?.isOwner === true;
 
   const handleGoogleSignIn = async () => {
     setAuthNotice('');
@@ -373,8 +456,9 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
     }, 3500);
   };
 
-  // Auth Gate Screen (not signed in OR unauthorized email)
-  if (!isAuthorizedOwner) {
+  // Auth Gate Screen (not signed in OR not an admin account)
+  if (!isAuthorizedAdmin) {
+    const authChecking = !authResolved || (authUser !== null && access === null);
     return (
       <div className="min-h-screen bg-[#FAF6F0] text-[#2F241D] flex flex-col">
         <header className="border-b border-[#E5D9C8] bg-white">
@@ -409,12 +493,14 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
 
         <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
           <div className="w-full max-w-md rounded-3xl bg-white border border-[#E5D9C8] p-7 sm:p-8">
-            {!authResolved ? (
+            {authChecking ? (
               <div className="space-y-3 py-8 text-center">
-                <p className="text-sm font-medium text-[#5C4033]">로그인 상태를 확인하고 있습니다…</p>
+                <p className="text-sm font-medium text-[#5C4033]">
+                  {inviteChecking ? '초대 링크를 확인하고 있습니다…' : '로그인 상태를 확인하고 있습니다…'}
+                </p>
                 <p className="text-xs text-[#8C7A6B]">잠시만 기다려 주세요.</p>
               </div>
-            ) : signedInEmail && !isAuthorizedOwner ? (
+            ) : authUser && access && !access.isAdmin ? (
               <div className="space-y-5">
                 <div className="w-12 h-12 rounded-2xl bg-[#FDF2F0] text-[#B9382C] flex items-center justify-center">
                   <ShieldAlert className="w-6 h-6" />
@@ -426,13 +512,20 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                   <p className="text-sm leading-relaxed text-[#5C4033]">
                     현재 로그인된 계정(
                     <strong className="font-mono text-xs text-[#2F241D]">
-                      {signedInEmail}
+                      {signedInEmail || '이메일 없음'}
                     </strong>
-                    )은 허용된 사장님 계정이 아닙니다.{' '}
-                    <span className="font-mono text-xs font-semibold text-[#C45C3E]">
-                      {OWNER_EMAIL}
-                    </span>{' '}
-                    계정으로만 접근할 수 있습니다.
+                    )은 관리자로 등록되어 있지 않습니다. 승인된 관리자 계정만 이용할 수 있습니다.
+                  </p>
+                  {inviteNotice?.kind === 'error' && (
+                    <div
+                      role="alert"
+                      className="mt-4 rounded-2xl bg-[#FDF2F0] border border-[#F1D5CF] px-4 py-3 text-xs sm:text-sm leading-relaxed text-[#B9382C] font-medium"
+                    >
+                      {inviteNotice.text}
+                    </div>
+                  )}
+                  <p className="mt-3 text-xs leading-relaxed text-[#756254]">
+                    사장님 초대 링크를 받으셨다면, 링크 주소로 다시 접속해 주세요.
                   </p>
                 </div>
                 <div className="flex flex-col gap-2.5 pt-2">
@@ -454,6 +547,14 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
               </div>
             ) : (
               <div className="space-y-6">
+                {inviteToken && (
+                  <div
+                    id="invite-banner"
+                    className="rounded-2xl bg-[#EEF3EE] border border-[#CFE0CF] px-4 py-3.5 text-xs sm:text-sm leading-relaxed text-[#2E5238] font-semibold"
+                  >
+                    사장님 초대 링크로 접속하셨습니다. 아래 버튼으로 로그인하시면 관리자로 자동 등록됩니다.
+                  </div>
+                )}
                 <div>
                   <p className="text-xs font-medium text-[#C45C3E] mb-1.5">
                     사장님 전용 대시보드
@@ -462,9 +563,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                     동경산책 운영 로그인
                   </h1>
                   <p className="text-xs sm:text-sm leading-relaxed text-[#756254]">
-                    지점별 유입·전환 지표와 통합 리뷰 관리는 승인된 사장님 계정(
-                    <span className="font-mono text-[#5C4033]">{OWNER_EMAIL}</span>
-                    )만 이용할 수 있습니다.
+                    지점별 유입·전환 지표와 통합 리뷰 관리는 승인된 관리자 계정만 이용할 수 있습니다.
                   </p>
                 </div>
 
@@ -485,7 +584,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
 
                 <div className="pt-4 border-t border-[#F0E7DA]">
                   <p className="text-[11px] leading-relaxed text-[#8C7A6B]">
-                    Firebase Google 로그인으로 보호됩니다. 지정된 사장님 계정으로 로그인해 주세요.
+                    Firebase Google 로그인으로 보호됩니다. 승인된 관리자 계정으로 로그인해 주세요.
                   </p>
                 </div>
               </div>
@@ -551,6 +650,14 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+        {inviteNotice?.kind === 'success' && (
+          <div
+            role="status"
+            className="px-4 py-3 rounded-2xl bg-[#EEF3EE] border border-[#CFE0CF] text-[#2E5238] text-sm font-medium"
+          >
+            {inviteNotice.text}
+          </div>
+        )}
         {bannerMessage && (
           <div className="px-4 py-3 rounded-2xl bg-[#EEF3EE] text-[#2E5238] text-sm font-medium">
             {bannerMessage}
@@ -1447,6 +1554,9 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
             </div>
           )}
         </section>
+
+        {/* 6. 초대 링크 · 공동 관리자 (영구 관리자 hacks0921@gmail.com 전용) */}
+        {isOwner && <InviteManager onNotice={flashBanner} />}
 
       </main>
 
