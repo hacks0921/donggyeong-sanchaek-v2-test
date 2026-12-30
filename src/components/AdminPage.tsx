@@ -184,10 +184,12 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
 
     const conversionRate =
       rangeViews > 0 ? ((reserveClicks + directionsClicks) / rangeViews) * 100 : 0;
+    const ratedReviews = reviews.filter((r) => typeof r.rating === 'number');
     const avgRating =
-      reviews.length > 0
-        ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+      ratedReviews.length > 0
+        ? ratedReviews.reduce((sum, r) => sum + (r.rating as number), 0) / ratedReviews.length
         : 0;
+    const ratedCount = ratedReviews.length;
     const unconfirmedCount = reviews.filter((r) => !r.confirmed).length;
     const improveCount = reviews.filter((r) => r.sentiment === 'improve').length;
 
@@ -198,6 +200,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       directionsClicks,
       conversionRate,
       avgRating,
+      ratedCount,
       unconfirmedCount,
       improveCount,
     };
@@ -266,9 +269,10 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
       }
       const cvr = views > 0 ? ((reserve + directions) / views) * 100 : 0;
       const bReviews = reviews.filter((r) => r.branch === bId);
+      const bRated = bReviews.filter((r) => typeof r.rating === 'number');
       const bAvg =
-        bReviews.length > 0
-          ? bReviews.reduce((s, r) => s + r.rating, 0) / bReviews.length
+        bRated.length > 0
+          ? bRated.reduce((s, r) => s + (r.rating as number), 0) / bRated.length
           : 0;
       return {
         branch: BRANCHES[bId],
@@ -277,6 +281,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
         directions,
         cvr,
         reviewCount: bReviews.length,
+        ratedCount: bRated.length,
         avgRating: bAvg,
       };
     });
@@ -519,9 +524,9 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
             />
             <KpiCard
               label="전체 평균 별점"
-              value={reviews.length > 0 ? kpis.avgRating.toFixed(2) : '0.00'}
+              value={kpis.ratedCount > 0 ? kpis.avgRating.toFixed(2) : '—'}
               unit="/ 5.0"
-              sub={`전체 후기 ${reviews.length}건`}
+              sub={`별점 있는 후기 ${kpis.ratedCount}건 · 전체 ${reviews.length}건`}
             />
             <KpiCard
               label="미확인 후기"
@@ -733,7 +738,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                       {row.cvr.toFixed(1)}%
                     </td>
                     <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#5C4033]">
-                      {row.reviewCount > 0 ? `${row.avgRating.toFixed(1)} (${row.reviewCount})` : '—'}
+                      {row.ratedCount > 0 ? `${row.avgRating.toFixed(1)} (${row.ratedCount})` : '—'}
                     </td>
                   </tr>
                 ))}
@@ -845,7 +850,7 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                 통합 리뷰 관리함
               </h2>
               <p className="text-xs text-[#756254] mt-0.5 tabular-nums">
-                사이트 후기 및 텔레그램 수집 후기 통합 관리 · 현재 표시 {filteredReviews.length}건
+                사이트 후기 및 블로그·지도·텔레그램 수집 후기 통합 관리 · 현재 표시 {filteredReviews.length}건
               </p>
             </div>
 
@@ -977,13 +982,25 @@ export function AdminPage({ onNavigateGuest }: AdminPageProps) {
                             </>
                           )}
                           <span>
-                            {review.source === 'telegram' ? '텔레그램 수집' : '웹사이트 후기'}
+                            {review.source === 'telegram'
+                              ? '텔레그램 수집'
+                              : review.source === 'blog'
+                                ? '블로그 후기'
+                                : review.source === 'map'
+                                  ? '네이버 지도 후기'
+                                  : review.source === 'threads'
+                                    ? '스레드 후기'
+                                    : '웹사이트 후기'}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-0.5 font-semibold text-[#2F241D] tabular-nums">
-                            <Star className="w-3.5 h-3.5 fill-[#C45C3E] text-[#C45C3E]" />
-                            {review.rating}.0
-                          </span>
+                          {typeof review.rating === 'number' && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-0.5 font-semibold text-[#2F241D] tabular-nums">
+                                <Star className="w-3.5 h-3.5 fill-[#C45C3E] text-[#C45C3E]" />
+                                {Number.isInteger(review.rating) ? `${review.rating}.0` : String(Number(review.rating.toFixed(1)))}
+                              </span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">
                             {formatKoreanDateTime(review.createdAt)}

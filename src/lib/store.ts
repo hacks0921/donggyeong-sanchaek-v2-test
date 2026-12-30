@@ -30,6 +30,7 @@ import type {
   BranchId,
   Review,
   ReviewComment,
+  ReviewSource,
   ReviewTag,
   TelegramImportItem,
 } from '../types';
@@ -115,15 +116,26 @@ function mapEventDoc(id: string, data: Record<string, unknown>): AnalyticsEvent 
 
 function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
   const reply = data.adminReply as { text?: string; repliedAt?: unknown } | null | undefined;
+  const rawRating = data.rating;
+  const rating =
+    rawRating === null || rawRating === undefined || rawRating === ''
+      ? null
+      : Number.isFinite(Number(rawRating))
+        ? Number(rawRating)
+        : null;
+  const source: ReviewSource =
+    data.source === 'telegram' || data.source === 'blog' || data.source === 'map' || data.source === 'threads'
+      ? data.source
+      : 'site';
   return {
     id,
     branch: (data.branch as BranchId) || 'seongsin',
     authorName: typeof data.authorName === 'string' ? data.authorName : '손님',
-    rating: Number(data.rating) || 0,
+    rating,
     content: typeof data.content === 'string' ? data.content : '',
     tags: Array.isArray(data.tags) ? (data.tags as ReviewTag[]) : [],
     sentiment: data.sentiment === 'improve' ? 'improve' : 'praise',
-    source: data.source === 'telegram' ? 'telegram' : 'site',
+    source,
     createdAt: toMillis(data.createdAt),
     confirmed: data.confirmed === true,
     adminReply:

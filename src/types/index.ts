@@ -6,7 +6,7 @@ export type ReviewTag = '맛' | '분위기' | '서비스' | '대기' | '재방�
 
 export type ReviewSentiment = 'praise' | 'improve';
 
-export type ReviewSource = 'site' | 'telegram';
+export type ReviewSource = 'site' | 'telegram' | 'blog' | 'map' | 'threads';
 
 export interface AnalyticsEvent {
   id: string;
@@ -26,7 +26,8 @@ export interface Review {
   id: string;
   branch: BranchId;
   authorName: string;
-  rating: number;
+  /** 1~5 별점. 별점이 없는 블로그·스레드 후기는 null (가짜 별점을 만들지 않는다) */
+  rating: number | null;
   content: string;
   tags: ReviewTag[];
   sentiment: ReviewSentiment;

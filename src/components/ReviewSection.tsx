@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { MessageCircle, Send, Star } from 'lucide-react';
+import { ExternalLink, MessageCircle, Send, Star } from 'lucide-react';
 import { BRANCH_ORDER, BRANCHES, REVIEW_TAGS } from '../data/branches';
 import { formatRelativeKorean } from '../lib/date';
 import { addComment, addSiteReview } from '../lib/store';
@@ -39,10 +39,14 @@ export function ReviewSection({ activeBranch, reviews, comments }: ReviewSection
   }, [reviews, branchFilter]);
 
   const averageRating = useMemo(() => {
-    if (filteredReviews.length === 0) return 0;
-    const sum = filteredReviews.reduce((acc, r) => acc + r.rating, 0);
-    return sum / filteredReviews.length;
+    const rated = filteredReviews.filter((r) => typeof r.rating === 'number');
+    if (rated.length === 0) return null;
+    const sum = rated.reduce((acc, r) => acc + (r.rating as number), 0);
+    return sum / rated.length;
   }, [filteredReviews]);
+
+  const formatRating = (value: number) =>
+    Number.isInteger(value) ? value.toFixed(1) : String(Number(value.toFixed(1)));
 
   const commentsByReview = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
@@ -144,12 +148,16 @@ export function ReviewSection({ activeBranch, reviews, comments }: ReviewSection
               따뜻한 식사 후기
             </h2>
             <div className="flex items-center gap-3 mt-2.5 text-sm text-[#5C4033]">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#2F241D] tabular-nums">
-                <Star className="w-4 h-4 fill-[#C45C3E] text-[#C45C3E]" />
-                {filteredReviews.length > 0 ? averageRating.toFixed(1) : '0.0'}
-                <span className="text-[#756254] font-normal">/ 5.0</span>
-              </span>
-              <span aria-hidden="true" className="text-[#C8B9A6]">·</span>
+              {averageRating !== null && (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#2F241D] tabular-nums">
+                  <Star className="w-4 h-4 fill-[#C45C3E] text-[#C45C3E]" />
+                  {averageRating.toFixed(1)}
+                  <span className="text-[#756254] font-normal">/ 5.0</span>
+                </span>
+              )}
+              {averageRating !== null && (
+                <span aria-hidden="true" className="text-[#C8B9A6]">·</span>
+              )}
               <span className="tabular-nums text-[#756254]">
                 총 {filteredReviews.length}건의 후기
               </span>
@@ -402,16 +410,42 @@ export function ReviewSection({ activeBranch, reviews, comments }: ReviewSection
                               <span>{review.tags.join(' · ')}</span>
                             </>
                           )}
+                          {review.sourceUrl && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <a
+                                href={review.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[#5C4033] hover:text-[#C45C3E] underline"
+                              >
+                                원문 보기
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </>
+                          )}
                         </div>
                       </div>
 
-                      <div
-                        className="inline-flex items-center gap-1 text-sm font-semibold text-[#2F241D] tabular-nums shrink-0"
-                        aria-label={`별점 ${review.rating}점`}
-                      >
-                        <Star className="w-4 h-4 fill-[#C45C3E] text-[#C45C3E]" />
-                        <span>{review.rating}.0</span>
-                      </div>
+                      {typeof review.rating === 'number' ? (
+                        <div
+                          className="inline-flex items-center gap-1 text-sm font-semibold text-[#2F241D] tabular-nums shrink-0"
+                          aria-label={`별점 ${review.rating}점`}
+                        >
+                          <Star className="w-4 h-4 fill-[#C45C3E] text-[#C45C3E]" />
+                          <span>{formatRating(review.rating)}</span>
+                        </div>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold shrink-0 ${
+                            review.sentiment === 'praise'
+                              ? 'bg-[#EAF2EC] text-[#3E6B52]'
+                              : 'bg-[#FDF2F0] text-[#B9382C]'
+                          }`}
+                        >
+                          {review.sentiment === 'praise' ? '칭찬 후기' : '아쉬움 후기'}
+                        </span>
+                      )}
                     </div>
 
                     {/* Content */}
