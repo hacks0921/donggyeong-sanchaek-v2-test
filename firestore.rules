@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── 관리자: 지정된 구글 계정만 ────────────────────────────────
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['hacks0921@gmail.com'];
+    }
+
+    function validBranch(b) {
+      return b in ['seongsin', 'snu', 'seokchon'];
+    }
+
+    function validText(v, maxLen) {
+      return v is string && v.size() >= 1 && v.size() <= maxLen;
+    }
+
+    // ── 후기 (사이트 직접 작성 + 텔레그램 후기 임포트) ──────────────
+    match /reviews/{reviewId} {
+      // 누구나 공개 후기 읽기
+      allow read: if true;
+
+      // 손님: 새 후기 생성만 (source='site', 검증 통과). 관리자: 임포트 포함 자유 생성
+      allow create: if isAdmin() || (
+        request.resource.data.source == 'site'
+        && validBranch(request.resource.data.branch)
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && validText(request.resource.data.authorName, 30)
+        && validText(request.resource.data.content, 800)
+        && request.resource.data.tags is list
+        && request.resource.data.tags.size() <= 8
+        && (!('sentiment' in request.resource.data) || request.resource.data.sentiment in ['praise', 'improve'])
+        && (!('adminReply' in request.resource.data) || request.resource.data.adminReply == null)
+        && (!('confirmed' in request.resource.data) || request.resource.data.confirmed == false)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly([
+          'branch', 'authorName', 'rating', 'content', 'tags', 'sentiment',
+          'source', 'visitType', 'createdAt', 'confirmed', 'adminReply', 'confirmedAt', 'commentCount'
+        ])
+      );
+
+      // 수정·삭제·답글·확인완료: 관리자만 (손님은 타인 후기 수정/삭제 불가)
+      allow update, delete: if isAdmin();
+    }
+
+    // ── 댓글 ──────────────────────────────────────────────────
+    match /comments/{commentId} {
+      allow read: if true;
+
+      allow create: if isAdmin() || (
+        request.resource.data.isAdmin == false
+        && validText(request.resource.data.reviewId, 128)
+        && validText(request.resource.data.authorName, 30)
+        && validText(request.resource.data.text, 500)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['reviewId', 'authorName', 'text', 'isAdmin', 'createdAt'])
+      );
+
+      allow update, delete: if isAdmin();
+    }
+
+    // ── 유입·클릭 분석 이벤트: 누구나 생성, 열람은 관리자만 ──────────
+    match /analytics_events/{eventId} {
+      allow read: if isAdmin();
+
+      allow create: if (
+        validBranch(request.resource.data.branch)
+        && request.resource.data.type in [
+          'page_view', 'reserve_click', 'directions_click',
+          'instagram_click', 'telegram_click', 'review_submit'
+        ]
+        && request.resource.data.ts == request.time
+        && validText(request.resource.data.day, 10)
+        && (!('sessionId' in request.resource.data) || validText(request.resource.data.sessionId, 64))
+        && (!('path' in request.resource.data) || validText(request.resource.data.path, 200))
+        && (!('ref' in request.resource.data) || validText(request.resource.data.ref, 200))
+        && request.resource.data.keys().hasOnly(['branch', 'type', 'ts', 'day', 'sessionId', 'path', 'ref'])
+      );
+
+      allow update, delete: if isAdmin();
+    }
+
+    // 그 외 모든 경로: 거부
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
